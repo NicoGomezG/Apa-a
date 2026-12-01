@@ -477,23 +477,27 @@ model ChatRead {
 /// Deuda personal: alguien te debe (owed_to_me) o tú le debes (i_owe). El saldo y la fecha de
 /// pago salen de sus abonos.
 model Debt {
-  id          String        @id @default(uuid(7)) @db.Uuid
-  userId      String        @map("user_id") @db.Uuid
+  id           String        @id @default(uuid(7)) @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
   /// owed_to_me | i_owe
-  direction   String        @db.VarChar(12)
+  direction    String        @db.VarChar(12)
   /// Contacto de Personas (opcional). El nombre se guarda igual por si el contacto se borra.
-  contactId   String?       @map("contact_id") @db.Uuid
-  personName  String        @map("person_name") @db.VarChar(80)
-  description String?       @db.VarChar(200)
+  contactId    String?       @map("contact_id") @db.Uuid
+  personName   String        @map("person_name") @db.VarChar(80)
+  description  String?       @db.VarChar(200)
   /// Monto original, en unidad mínima.
-  amount      BigInt
-  currency    String        @default("CLP") @db.Char(3)
+  amount       BigInt
+  currency     String        @default("CLP") @db.Char(3)
   /// Desde cuándo se debe.
-  date        DateTime      @db.Date
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  contact     Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
-  payments    DebtPayment[]
+  date         DateTime      @db.Date
+  /// Plan de pago en cuotas mensuales (2..60); null = sin plan. Va junto con firstDueDate (CHECK en la base).
+  installments Int?          @db.SmallInt
+  /// Vencimiento de la primera cuota.
+  firstDueDate DateTime?     @map("first_due_date") @db.Date
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  contact      Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  payments     DebtPayment[]
 
   @@index([userId])
   @@map("debts")

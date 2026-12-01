@@ -23,12 +23,16 @@ export interface DebtRecord {
   currency: string;
   /** Desde cuándo se debe ('YYYY-MM-DD'). */
   date: string;
+  /** Plan de pago en cuotas mensuales (null = sin plan). Va junto con firstDueDate. */
+  installments: number | null;
+  /** Vencimiento de la primera cuota ('YYYY-MM-DD'). */
+  firstDueDate: string | null;
   createdAt: Date;
   /** Abonos en orden de fecha. */
   payments: DebtPaymentRecord[];
 }
 
-export type DebtInput = Pick<DebtRecord, 'direction' | 'contactId' | 'personName' | 'description' | 'amount' | 'currency' | 'date'>;
+export type DebtInput = Pick<DebtRecord, 'direction' | 'contactId' | 'personName' | 'description' | 'amount' | 'currency' | 'date' | 'installments' | 'firstDueDate'>;
 export type DebtChanges = Partial<Omit<DebtInput, 'direction'>>;
 
 export interface DebtsRepository {
@@ -57,6 +61,8 @@ export function createPrismaDebtsRepository(prisma: PrismaClient): DebtsReposito
     amount: row.amount,
     currency: row.currency,
     date: toDay(row.date),
+    installments: row.installments,
+    firstDueDate: row.firstDueDate ? toDay(row.firstDueDate) : null,
     createdAt: row.createdAt,
     payments: row.payments.map((payment) => ({
       id: payment.id,
@@ -80,15 +86,25 @@ export function createPrismaDebtsRepository(prisma: PrismaClient): DebtsReposito
     find,
 
     async create(userId, data) {
-      const row = await prisma.debt.create({ data: { ...data, userId, date: toDate(data.date) }, include });
+      const row = await prisma.debt.create({ data: {
+          ...data,
+          userId,
+          date: toDate(data.date),
+          firstDueDate: data.firstDueDate ? toDate(data.firstDueDate) : null,
+        },
+        include, });
       return fromRow(row);
     },
 
     async update(userId, id, changes) {
-      const { date, ...rest } = changes;
+      const { date, firstDueDate, ...rest } = changes;
       const { count } = await prisma.debt.updateMany({
         where: { id, userId },
-        data: { ...rest, ...(date ? { date: toDate(date) } : {}) },
+        data: {
+          ...rest,
+          ...(date ? { date: toDate(date) } : {}),
+          ...(firstDueDate !== undefined ? { firstDueDate: firstDueDate ? toDate(firstDueDate) : null } : {}),
+        },
       });
       return count > 0 ? find(userId, id) : null;
     },

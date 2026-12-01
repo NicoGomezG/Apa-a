@@ -75,6 +75,48 @@ describe('deudas', () => {
     expect(reopened.json()).toMatchObject({ pending: '25000', status: 'pending', paidAt: null });
   });
 
+  it('en cuotas: arma el calendario y los abonos van cubriendo las cuotas', async () => {
+    const created = await lend(ALICE, { amount: '90000', installments: 3, firstDueDate: '2026-11-05' });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ installments: 3, firstDueDate: '2026-11-05' });
+    expect(created.json().schedule).toEqual([
+      { number: 1, dueDate: '2026-11-05', amount: '30000', paid: '0' },
+      { number: 2, dueDate: '2026-12-05', amount: '30000', paid: '0' },
+      { number: 3, dueDate: '2027-01-05', amount: '30000', paid: '0' },
+    ]);
+    const { id } = created.json();
+
+    const paid = await call(ALICE, 'POST', `/${id}/payments`, { amount: '40000', date: '2026-11-05' });
+    expect(paid.json().schedule.map((item: { paid: string }) => item.paid)).toEqual(['30000', '10000', '0']);
+
+    // Cambiar el monto recalcula las cuotas.
+    const bigger = await call(ALICE, 'PATCH', `/${id}`, { amount: '120000' });
+    expect(bigger.json().schedule.map((item: { amount: string }) => item.amount)).toEqual(['40000', '40000', '40000']);
+
+    // Quitar el plan: queda como deuda con abonos libres.
+    const plain = await call(ALICE, 'PATCH', `/${id}`, { installments: null });
+    expect(plain.statusCode).toBe(200);
+    expect(plain.json()).toMatchObject({ installments: null, firstDueDate: null, schedule: null, pending: '80000' });
+
+    // Ponerlo de nuevo en una deuda que no lo tenía.
+    const again = await call(ALICE, 'PATCH', `/${id}`, { installments: 4, firstDueDate: '2026-12-01' });
+    expect(again.json().schedule).toHaveLength(4);
+  });
+
+  it('valida el plan de cuotas', async () => {
+    expect((await lend(ALICE, { installments: 3 })).statusCode).toBe(400);
+    expect((await lend(ALICE, { firstDueDate: '2026-11-01' })).statusCode).toBe(400);
+    expect((await lend(ALICE, { installments: 1, firstDueDate: '2026-11-01' })).statusCode).toBe(400);
+    expect((await lend(ALICE, { installments: 61, firstDueDate: '2026-11-01' })).statusCode).toBe(400);
+    expect((await lend(ALICE, { installments: 3, firstDueDate: '2026-09-30' })).statusCode).toBe(400);
+    expect((await lend(ALICE, { amount: '2', installments: 3, firstDueDate: '2026-11-01' })).statusCode).toBe(400);
+
+    const { id } = (await lend(ALICE, { installments: 3, firstDueDate: '2026-11-01' })).json();
+    // La deuda no puede empezar después de la primera cuota.
+    expect((await call(ALICE, 'PATCH', `/${id}`, { date: '2026-11-02' })).statusCode).toBe(400);
+    expect((await call(ALICE, 'PATCH', `/${id}`, { firstDueDate: null })).statusCode).toBe(400);
+  });
+
   it('valida los datos', async () => {
     expect((await lend(ALICE, { personName: '' })).statusCode).toBe(400);
     expect((await lend(ALICE, { amount: '0' })).statusCode).toBe(400);

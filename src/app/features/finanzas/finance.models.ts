@@ -375,6 +375,15 @@ export interface DebtPayment {
   date: string;
 }
 
+/** Cuota de un plan de pago de una deuda (calculada en el servidor). */
+export interface DebtInstallment {
+  number: number;
+  dueDate: string;
+  amount: string;
+  /** Cuánto de esta cuota cubren los abonos. */
+  paid: string;
+}
+
 export interface Debt {
   id: string;
   direction: DebtDirection;
@@ -385,6 +394,10 @@ export interface Debt {
   currency: string;
   /** Desde cuándo se debe. */
   date: string;
+  /** Plan en cuotas mensuales (null = abonos libres). */
+  installments: number | null;
+  firstDueDate: string | null;
+  schedule: DebtInstallment[] | null;
   payments: DebtPayment[];
   paid: string;
   pending: string;
@@ -402,6 +415,8 @@ export interface DebtPayload {
   amount: string;
   currency: string;
   date: string;
+  installments: number | null;
+  firstDueDate: string | null;
 }
 
 // --- Cuentas fijas (agua, luz, internet…) -------------------------------------------

@@ -84,7 +84,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 | Agenda: calendario, feriados CL, pagos del mes con estado pagado/por pagar/sin confirmar, cumpleaños | ✅ | `features/agenda`, `core/calendar`, `GET /finance/calendar` |
 | Personas: contactos + cumpleaños, gastos compartidos (iguales / montos / ítems de boleta, propina 10 %), saldos, pagos, enlace invitados | ✅ (sin probar en navegador) | `modules/people`, `features/personas`, `features/public` |
 | Personas etapa 3: amigos (invitación por enlace o QR), cumpleaños propio, grupos compartidos con amigos (ven, informan pagos, el dueño confirma, recordatorio) | ✅ (sin probar en navegador) | `modules/friends`, `people.shared.routes.ts`, `features/personas/amigos.ts`, `compartido-conmigo.ts`, `unirse.ts` |
-| Finanzas → Deudas: me deben / debo, con abonos, días sin pagar y fecha de pago | ✅ (sin probar en navegador; migración pendiente) | `modules/debts` (`/finance/debts`), `features/finanzas/deudas.*` |
+| Finanzas → Deudas: me deben / debo, con abonos o plan en cuotas mensuales, días sin pagar, cuotas atrasadas y fecha de pago | ✅ (sin probar en navegador; migración pendiente) | `modules/debts` (`/finance/debts`), `features/finanzas/deudas.*` |
 | Finanzas → Cuentas fijas: agua, luz, internet… con monto estimado, pago real de cada mes ("Pagada"), suman al gasto base, en Agenda y próximos pagos | ✅ (sin probar en navegador; migración pendiente) | `modules/bills` (`/finance/bills`), `features/finanzas/cuentas-fijas.*` |
 | Chat: entre amigos (ex amigos = solo lectura) y por grupo de gastos, no leídos en la navegación | ✅ (sin probar en navegador) | `modules/chat`, `features/personas/chat-thread.ts`, `mensajes.ts`, `chat.service.ts` |
 | Salud fase A: consultas por especialidad, "repetir en" 1/6/12 meses o fecha a mano, próximos controles ("Ya fui"), en la Agenda | ✅ (sin probar en navegador; migración pendiente) | `modules/health` (`/health/visits`), `features/salud` |
@@ -120,6 +120,9 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 - Deudas: saldo, estado y `paidAt` se derivan de los abonos (`debtView` en `debts.routes.ts`), no se
   guardan. Días sin pagar = hoy − (último abono ?? fecha de la deuda), calculado en el front. El nombre
   de la persona se guarda aunque venga de un contacto (si se borra el contacto, `contact_id` queda null).
+  Plan en cuotas: `installments` + `first_due_date` (ambos o ninguno, CHECK en la base). El calendario no se guarda:
+  `installmentSchedule` (`debts.math.ts`) lo arma con los abonos cubriendo las cuotas en orden; la vista previa del
+  formulario (`splitInstallments` en `deudas.ts`) repite la regla de la última cuota. Atrasadas = vencidas antes de hoy (front).
 - Chat: `thread_key` = `friend:<a>:<b>` (par ordenado) o `group:<id>` (CHECK en la base). Sin tiempo
   real: el front pregunta cada 4 s con la conversación abierta (`?after=`, inclusive, se dedupe por id),
   15 s en la lista y 30 s para el contador (`ChatService.watchUnread`, en el Shell). Responder marca
@@ -174,6 +177,8 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
   Para generar solo lo nuevo: copiar el schema antes de editarlo y usar `--from-schema <copia>`.
 - `await import()` de un paquete CommonJS (`qrcode`) en el bundle solo trae `default`: los nombres
   sueltos (`const { toDataURL } = …`) llegan `undefined`. Usar `(mod.default ?? mod).fn`.
+- Íconos: Font Awesome **Free 7** casi no trae estilo `fa-regular` (ej. `fa-pills`, `fa-user-doctor` no existen así):
+  se ven como un cuadrado. Usar `fa-solid` salvo que exista `node_modules/@fortawesome/fontawesome-free/svgs/regular/<nombre>.svg`.
 - npm 11 bloquea scripts de instalación: tras `npm ci` en `backend`, correr `npx prisma generate`.
 - Tras cambiar `schema.prisma` (o hacer pull de un cambio): `npx prisma generate` en `backend` y reiniciar
   `dev:api`. Síntoma de cliente viejo: `Unknown field … for select` o `prisma.<modelo>` undefined.
@@ -181,7 +186,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 ## Pendientes
 
 - Aplicar las migraciones pendientes (`db:migrate:status`): `20261129000000_debts`, `20261130000000_profile_phone`,
-  `20261201000000_health_visits`, `20261202000000_bills`, `20261203000000_health_trackers`; luego push.
+  `20261201000000_health_visits`, `20261202000000_bills`, `20261203000000_health_trackers`, `20261204000000_debt_installments`; luego push.
 - Salud fase B, después: recambios y tomas en la Agenda, aviso push/correo de la toma.
 - Salud fase C: documentos (PDF/JPG/PNG ≤10 MB) en bucket privado de Storage con URL firmada, asociables a una
   consulta; borrar archivos al eliminar la cuenta (requiere `SUPABASE_SECRET_KEY`).
@@ -200,6 +205,8 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 
 ## Historial (más reciente arriba, una línea por cambio)
 
+- 2026-11-30 · Fix íconos como cuadrados en estados vacíos (pedían estilo regular, que Font Awesome Free no trae).
+- 2026-11-30 · Deudas en cuotas (me deben y debo): N cuotas mensuales, abonos cubren las cuotas en orden, atrasadas en rojo.
 - 2026-11-27 · Finanzas: pestañas en grilla (4 columnas en celular, barra que salta de línea en escritorio), sin deslizar.
 - 2026-11-27 · Salud fase B: recambios (lentes…) y medicamentos cada N horas, con tarjeta en Inicio. Inicio esconde "Primeros pasos" completos.
 - 2026-11-27 · Enlaces de volver con estilo propio (`.apana-back`), ya no como link subrayado.

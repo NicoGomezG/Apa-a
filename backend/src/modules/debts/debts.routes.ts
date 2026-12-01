@@ -7,6 +7,7 @@ import type { AuditAction, AuditRepository } from '../audit/audit.repository.js'
 import { toJson } from '../finance/finance.routes.js';
 import { SUPPORTED_CURRENCIES } from '../finance/finance.types.js';
 import type { PeopleRepository } from '../people/people.repository.js';
+import { installmentSchedule, MAX_INSTALLMENTS, MIN_INSTALLMENTS } from './debts.math.js';
 import { DEBT_DIRECTIONS, type DebtRecord, type DebtsRepository } from './debts.repository.js';
 
 export interface DebtsRoutesDeps {
@@ -26,6 +27,9 @@ const createBody = z.object({
   amount: positiveMoney,
   currency: z.enum(SUPPORTED_CURRENCIES).default('CLP'),
   date: day,
+  /** Plan en cuotas mensuales: ambos o ninguno (null en ambos lo quita). */
+  installments: z.number().int().min(MIN_INSTALLMENTS).max(MAX_INSTALLMENTS).nullable().optional(),
+  firstDueDate: day.nullable().optional(),
 });
 const updateBody = createBody
   .omit({ direction: true, currency: true })
@@ -40,6 +44,9 @@ export function debtView(debt: DebtRecord) {
   const lastPayment = debt.payments.at(-1) ?? null;
   return {
     ...debt,
+    /** Cuotas con lo que cubre cada una (null si no hay plan). */
+    schedule:
+      debt.installments && debt.firstDueDate ? installmentSchedule(debt.amount, debt.installments, debt.firstDueDate, paid) : null,
     paid,
     pending,
     status: pending === 0n ? ('paid' as const) : ('pending' as const),
@@ -47,6 +54,18 @@ export function debtView(debt: DebtRecord) {
     /** Fecha del abono que dejó la deuda en cero. */
     paidAt: pending === 0n ? (lastPayment?.date ?? null) : null,
   };
+}
+
+type Plan = { installments: number | null; firstDueDate: string | null };
+
+/** Valida un plan de cuotas contra el monto y la fecha de la deuda. */
+function checkPlan(plan: Plan, amount: bigint, date: string): void {
+  if ((plan.installments === null) !== (plan.firstDueDate === null)) {
+    throw badRequest('Indica cuántas cuotas y cuándo vence la primera');
+  }
+  if (plan.installments === null || plan.firstDueDate === null) return;
+  if (plan.firstDueDate < date) throw badRequest('La primera cuota no puede vencer antes de la deuda');
+  if (amount < BigInt(plan.installments)) throw badRequest('El monto es muy chico para tantas cuotas');
 }
 
 /** Deudas: quién te debe y a quién le debes, con abonos. */
@@ -79,11 +98,14 @@ export const debtsRoutes: FastifyPluginAsyncZod<DebtsRoutesDeps> = async (app, d
 
   app.post('/', { schema: { body: createBody } }, async (request, reply) => {
     const user = currentUser(request);
-    const { contactId, personName, description, ...rest } = request.body;
+    const { contactId, personName, description, installments, firstDueDate, ...rest } = request.body;
     const name = await resolvePerson(user.id, contactId, personName);
     if (!name) throw badRequest('Indica quién es la persona');
+    const plan = { installments: installments ?? null, firstDueDate: firstDueDate ?? null };
+    checkPlan(plan, rest.amount, rest.date);
     const debt = await deps.debts.create(user.id, {
       ...rest,
+      ...plan,
       contactId: contactId ?? null,
       personName: name,
       description: description ?? null,
@@ -95,7 +117,7 @@ export const debtsRoutes: FastifyPluginAsyncZod<DebtsRoutesDeps> = async (app, d
   app.patch('/:id', { schema: { params: idParams, body: updateBody } }, async (request) => {
     const user = currentUser(request);
     const debt = await requireDebt(user.id, request.params.id);
-    const { contactId, personName, amount, date, description } = request.body;
+    const { contactId, personName, amount, date, description, installments, firstDueDate } = request.body;
 
     const changes: Parameters<DebtsRepository['update']>[2] = {};
     if (contactId !== undefined) {
@@ -117,6 +139,20 @@ export const debtsRoutes: FastifyPluginAsyncZod<DebtsRoutesDeps> = async (app, d
       if (amount < debtView(debt).paid) throw badRequest('El monto no puede ser menor que lo ya abonado');
       changes.amount = amount;
     }
+
+    if (installments !== undefined || firstDueDate !== undefined) {
+      // Quitar el plan: basta con installments = null.
+      changes.installments = installments === undefined ? debt.installments : installments;
+      changes.firstDueDate = changes.installments === null ? null : firstDueDate === undefined ? debt.firstDueDate : firstDueDate;
+    }
+    checkPlan(
+      {
+        installments: changes.installments !== undefined ? changes.installments : debt.installments,
+        firstDueDate: changes.firstDueDate !== undefined ? changes.firstDueDate : debt.firstDueDate,
+      },
+      changes.amount ?? debt.amount,
+      changes.date ?? debt.date,
+    );
 
     const updated = await deps.debts.update(user.id, debt.id, changes);
     if (!updated) throw notFound('No encontramos esa deuda');

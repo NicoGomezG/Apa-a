@@ -8,6 +8,7 @@ import { ProfileService } from '../../core/profile/profile.service';
 import { EmptyState } from '../../shared/ui/empty-state';
 import type { Contact } from '../personas/people.models';
 import { PeopleService } from '../personas/people.service';
+import { addMonths } from '../salud/salud.models';
 import { CURRENCIES, type Debt, type DebtDirection, type DebtPayload } from './finance.models';
 import { FinanceService } from './finance.service';
 
@@ -46,6 +47,45 @@ export function pendingTotals(debts: Pick<Debt, 'pending' | 'currency' | 'status
   return [...totals].map(([currency, amount]) => ({ currency, amount }));
 }
 
+/** Vista previa del plan: cuotas iguales y la última con el resto (igual que el servidor). */
+export function splitInstallments(amount: bigint, count: number): { quota: bigint; last: bigint } | null {
+  if (!Number.isInteger(count) || count < 2 || amount < BigInt(count)) return null;
+  const quota = amount / BigInt(count);
+  return { quota, last: amount - quota * BigInt(count - 1) };
+}
+
+export interface PlanProgress {
+  total: number;
+  /** Cuotas pagadas completas. */
+  paidCount: number;
+  /** Primera cuota sin cubrir del todo y cuánto le falta. */
+  next: { number: number; dueDate: string; remaining: bigint } | null;
+  /** Cuotas vencidas (antes de hoy) que no están cubiertas. */
+  overdue: number;
+}
+
+/** Avance de una deuda en cuotas a partir de su calendario. */
+export function planProgress(debt: Pick<Debt, 'schedule'>, today: string): PlanProgress | null {
+  if (!debt.schedule) return null;
+  let paidCount = 0;
+  let overdue = 0;
+  let next: PlanProgress['next'] = null;
+  for (const item of debt.schedule) {
+    const remaining = BigInt(item.amount) - BigInt(item.paid);
+    if (remaining === 0n) {
+      paidCount += 1;
+      continue;
+    }
+    next ??= { number: item.number, dueDate: item.dueDate, remaining };
+    if (item.dueDate < today) overdue += 1;
+  }
+  return { total: debt.schedule.length, paidCount, next, overdue };
+}
+
+export function quotasLabel(count: number): string {
+  return count === 1 ? '1 cuota' : `${count} cuotas`;
+}
+
 interface Draft {
   direction: DebtDirection;
   person: string;
@@ -54,6 +94,9 @@ interface Draft {
   amount: string;
   currency: string;
   date: string;
+  inInstallments: boolean;
+  installments: number | null;
+  firstDueDate: string;
 }
 
 @Component({
@@ -98,6 +141,10 @@ interface Draft {
     .flex-none {
       flex: none;
     }
+    .quota-icon {
+      width: 1rem;
+      text-align: center;
+    }
   `,
 })
 export class FinanzasDeudas {
@@ -109,6 +156,8 @@ export class FinanzasDeudas {
   protected readonly other = OTHER;
   protected readonly formatDay = formatDay;
   protected readonly daysLabel = daysLabel;
+  protected readonly quotasLabel = quotasLabel;
+  protected readonly toBigInt = (value: string) => BigInt(value);
   /** Desde cuántos días sin pago se marca en rojo. */
   protected readonly lateAfter = 30;
 
@@ -144,11 +193,14 @@ export class FinanzasDeudas {
     return list
       .map((debt) => ({
         debt,
+        plan: planProgress(debt, today),
         days: debt.status === 'pending' ? daysWithoutPayment(debt, today) : null,
         tookDays: debt.paidAt ? daysBetween(debt.date, debt.paidAt) : null,
       }))
       .sort((a, b) => {
         if (a.debt.status !== b.debt.status) return a.debt.status === 'pending' ? -1 : 1;
+        const overdue = (b.plan?.overdue ?? 0) - (a.plan?.overdue ?? 0);
+        if (overdue !== 0) return overdue;
         if (a.days !== null && b.days !== null) return b.days - a.days;
         return (b.debt.paidAt ?? '').localeCompare(a.debt.paidAt ?? '');
       });
@@ -206,7 +258,22 @@ export class FinanzasDeudas {
       amount: '',
       currency: this.profile.me()?.preferences.currency ?? 'CLP',
       date: todayIn(this.profile.timezone()),
+      inInstallments: false,
+      installments: 3,
+      firstDueDate: '',
     };
+  }
+
+  /** Vista previa de las cuotas del formulario. */
+  protected planPreview(): { quota: bigint; last: bigint } | null {
+    if (!this.draft.inInstallments || !this.draft.installments) return null;
+    const amount = parseMoneyInput(this.draft.amount, this.draft.currency);
+    return amount === null ? null : splitInstallments(amount, this.draft.installments);
+  }
+
+  protected toggleInstallments(on: boolean): void {
+    this.draft.inInstallments = on;
+    if (on && !this.draft.firstDueDate) this.draft.firstDueDate = addMonths(this.draft.date || this.today(), 1);
   }
 
   // --- Formulario ---------------------------------------------------------------------
@@ -227,6 +294,9 @@ export class FinanzasDeudas {
       amount: moneyToInput(debt.amount, debt.currency),
       currency: debt.currency,
       date: debt.date,
+      inInstallments: debt.installments !== null,
+      installments: debt.installments ?? 3,
+      firstDueDate: debt.firstDueDate ?? '',
     };
     this.formOpen.set(true);
   }
@@ -249,6 +319,17 @@ export class FinanzasDeudas {
       this.status.set({ kind: 'error', message: 'Elige un contacto o escribe el nombre de la persona.' });
       return;
     }
+    if (draft.inInstallments) {
+      const count = Number(draft.installments);
+      if (!splitInstallments(amount, count) || count > 60) {
+        this.status.set({ kind: 'error', message: 'Las cuotas van de 2 a 60 (y el monto tiene que alcanzar).' });
+        return;
+      }
+      if (!draft.firstDueDate || draft.firstDueDate < draft.date) {
+        this.status.set({ kind: 'error', message: 'La primera cuota tiene que vencer el día de la deuda o después.' });
+        return;
+      }
+    }
     const payload: DebtPayload = {
       direction: draft.direction,
       contactId,
@@ -257,6 +338,8 @@ export class FinanzasDeudas {
       amount: amount.toString(),
       currency: draft.currency,
       date: draft.date,
+      installments: draft.inInstallments ? Number(draft.installments) : null,
+      firstDueDate: draft.inInstallments ? draft.firstDueDate : null,
     };
     const id = this.editingId();
     const ok = await this.run(async () => {
@@ -286,7 +369,24 @@ export class FinanzasDeudas {
       return;
     }
     this.expandedId.set(debt.id);
-    this.paymentDraft = { amount: moneyToInput(debt.pending, debt.currency), date: this.today() };
+    this.paymentDraft = { amount: this.suggestedPayment(debt), date: this.today() };
+  }
+
+  /** Lo que se sugiere abonar: lo que falta de la cuota que toca o, sin plan, todo lo pendiente. */
+  protected suggestedPayment(debt: Debt): string {
+    const next = planProgress(debt, this.today())?.next;
+    return moneyToInput(next ? next.remaining : debt.pending, debt.currency);
+  }
+
+  protected fillPayment(debt: Debt, all: boolean): void {
+    this.paymentDraft.amount = all ? moneyToInput(debt.pending, debt.currency) : this.suggestedPayment(debt);
+  }
+
+  /** Estado de una cuota para la lista del plan. */
+  protected quotaState(item: { amount: string; paid: string; dueDate: string }): 'paid' | 'partial' | 'late' | 'upcoming' {
+    if (item.paid === item.amount) return 'paid';
+    if (item.dueDate < this.today()) return 'late';
+    return item.paid !== '0' ? 'partial' : 'upcoming';
   }
 
   protected async addPayment(debt: Debt): Promise<void> {
@@ -300,15 +400,15 @@ export class FinanzasDeudas {
       async () => {
         const updated = await this.finance.addDebtPayment(debt.id, { amount: amount.toString(), date: this.paymentDraft.date });
         this.replace(updated);
-        this.paymentDraft = { amount: moneyToInput(updated.pending, updated.currency), date: this.today() };
+        this.paymentDraft = { amount: this.suggestedPayment(updated), date: this.today() };
         if (updated.status === 'paid') this.expandedId.set(null);
       },
-      full ? 'Quedó pagada.' : 'Anotamos el pago.',
+      full ? 'Quedó pagada.' : 'Anotamos el abono.',
     );
   }
 
   protected async removePayment(debt: Debt, paymentId: string): Promise<void> {
-    await this.run(async () => this.replace(await this.finance.deleteDebtPayment(debt.id, paymentId)), 'Borramos el pago.');
+    await this.run(async () => this.replace(await this.finance.deleteDebtPayment(debt.id, paymentId)), 'Borramos el abono.');
   }
 
   protected isLate(days: number | null): boolean {

@@ -122,6 +122,42 @@
         <label class="form-label" for="debtDate">¿Desde cuándo?</label>
         <input id="debtDate" name="date" type="date" class="form-control" [max]="today()" [(ngModel)]="draft.date" required />
       </div>
+      <div class="col-12">
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" role="switch" id="debtInInstallments" name="inInstallments"
+                 [ngModel]="draft.inInstallments" (ngModelChange)="toggleInstallments($event)" />
+          <label class="form-check-label" for="debtInInstallments">Pagar en cuotas</label>
+        </div>
+        <p class="small mb-0 mt-1">
+          {{ draft.inInstallments ? 'Cuotas mensuales; los abonos van cubriendo las cuotas en orden.' : 'Sin cuotas: se abona lo que se pueda, cuando se pueda.' }}
+        </p>
+      </div>
+      @if (draft.inInstallments) {
+        <div class="col-5 col-md-3">
+          <label class="form-label" for="debtInstallments">Cuotas</label>
+          <input id="debtInstallments" name="installments" type="number" class="form-control" min="2" max="60" step="1" inputmode="numeric"
+                 [(ngModel)]="draft.installments" required />
+        </div>
+        <div class="col-7 col-md-4">
+          <label class="form-label" for="debtFirstDue">Primera cuota vence</label>
+          <input id="debtFirstDue" name="firstDueDate" type="date" class="form-control" [min]="draft.date" [(ngModel)]="draft.firstDueDate" required />
+        </div>
+        <div class="col-12 col-md-5 d-flex align-items-end">
+          @if (planPreview(); as preview) {
+            <p class="small mb-2" aria-live="polite">
+              @if (preview.quota === preview.last) {
+                {{ draft.installments }} cuotas de <strong>{{ preview.quota | money: draft.currency }}</strong>
+              } @else {
+                {{ (draft.installments ?? 0) - 1 }} de <strong>{{ preview.quota | money: draft.currency }}</strong> y la última de
+                <strong>{{ preview.last | money: draft.currency }}</strong>
+              }
+              @if (draft.firstDueDate) {
+                · mensuales desde el {{ formatDay(draft.firstDueDate, true) }}
+              }
+            </p>
+          }
+        </div>
+      }
       <div class="col-12 d-flex flex-wrap gap-2">
         <button class="btn btn-primary" type="submit" [disabled]="busy()">{{ busy() ? 'Guardando…' : 'Guardar' }}</button>
         <button class="btn btn-light" type="button" (click)="closeForm()">Cancelar</button>
@@ -164,7 +200,10 @@
           @for (row of rows(); track row.debt.id) {
             @let debt = row.debt;
             <tr [class.paid-row]="debt.status === 'paid'">
-              <td class="ps-4 fw-semibold">{{ debt.personName }}</td>
+              <td class="ps-4">
+                <div class="fw-semibold">{{ debt.personName }}</div>
+                <ng-container *ngTemplateOutlet="planLine; context: { $implicit: row }" />
+              </td>
               <td class="reason">{{ debt.description || '—' }}</td>
               <td class="text-end">{{ debt.amount | money: debt.currency }}</td>
               <td class="text-end fw-semibold">
@@ -212,6 +251,7 @@
               @if (debt.description) {
                 <div class="small">{{ debt.description }}</div>
               }
+              <ng-container *ngTemplateOutlet="planLine; context: { $implicit: row }" />
             </div>
             <div class="text-end flex-none">
               @if (debt.status === 'paid') {
@@ -260,9 +300,9 @@
       <button type="button" class="btn btn-sm" [class.btn-primary]="debt.status === 'pending'" [class.btn-outline-primary]="debt.status === 'paid'"
               (click)="toggle(debt)" [attr.aria-expanded]="expandedId() === debt.id">
         @if (debt.status === 'pending') {
-          <i class="fa-solid fa-money-bill-wave me-1" aria-hidden="true"></i>Pagos
+          <i class="fa-solid fa-money-bill-wave me-1" aria-hidden="true"></i>Abonar
         } @else {
-          Ver pagos
+          Ver abonos
         }
       </button>
       <button type="button" class="btn btn-sm btn-outline-primary" (click)="edit(debt)" aria-label="Editar">
@@ -275,11 +315,63 @@
   }
 </ng-template>
 
-<!-- Pagos (abonos) de una deuda -->
+<!-- Avance del plan de cuotas (bajo el nombre) -->
+<ng-template #planLine let-row>
+  @if (row.plan; as plan) {
+    <div class="small">
+      <i class="fa-solid fa-calendar-days me-1" aria-hidden="true"></i>
+      @if (row.debt.status === 'paid') {
+        {{ quotasLabel(plan.total) }} pagadas
+      } @else {
+        {{ plan.paidCount }} de {{ plan.total }} cuotas
+        @if (plan.overdue > 0) {
+          · <span class="late">{{ quotasLabel(plan.overdue) }} {{ plan.overdue === 1 ? 'atrasada' : 'atrasadas' }}</span>
+        } @else if (plan.next) {
+          · la {{ plan.next.number }}.ª vence el {{ formatDay(plan.next.dueDate) }}
+        }
+      }
+    </div>
+  }
+</ng-template>
+
+<!-- Abonos de una deuda (y su plan de cuotas) -->
 <ng-template #paymentsPanel let-debt>
   <div class="payments">
+    @if (debt.schedule) {
+      <h3 class="text-caption mb-1">Cuotas</h3>
+      <ul class="list-unstyled small mb-3 d-grid gap-1" aria-label="Cuotas">
+        @for (item of debt.schedule; track item.number) {
+          @let state = quotaState(item);
+          <li class="d-flex align-items-center gap-2">
+            <span class="quota-icon" aria-hidden="true">
+              @switch (state) {
+                @case ('paid') { <i class="fa-solid fa-circle-check text-success"></i> }
+                @case ('late') { <i class="fa-solid fa-circle-exclamation text-danger"></i> }
+                @case ('partial') { <i class="fa-solid fa-circle-half-stroke"></i> }
+                @default { <i class="fa-regular fa-circle"></i> }
+              }
+            </span>
+            <span>Cuota {{ item.number }} · {{ formatDay(item.dueDate, true) }}</span>
+            <span class="ms-auto text-end">
+              @if (state === 'paid') {
+                <span class="visually-hidden">Pagada: </span>{{ item.amount | money: debt.currency }}
+              } @else {
+                @if (state === 'late') {
+                  <span class="late me-1">Atrasada</span>
+                }
+                @if (item.paid !== '0') {
+                  falta {{ toBigInt(item.amount) - toBigInt(item.paid) | money: debt.currency }} de
+                }
+                <span class="fw-semibold">{{ item.amount | money: debt.currency }}</span>
+              }
+            </span>
+          </li>
+        }
+      </ul>
+      <h3 class="text-caption mb-1">Abonos</h3>
+    }
     @if (debt.payments.length === 0) {
-      <p class="small mb-2">Aún no hay pagos.</p>
+      <p class="small mb-2">Aún no hay abonos.</p>
     } @else {
       <ul class="list-unstyled small mb-2 d-grid gap-1">
         @for (payment of debt.payments; track payment.id) {
@@ -287,7 +379,7 @@
             <span>{{ formatDay(payment.date, true) }}</span>
             <span class="fw-semibold ms-auto">{{ payment.amount | money: debt.currency }}</span>
             <button type="button" class="btn btn-sm btn-link text-danger p-0" (click)="removePayment(debt, payment.id)" [disabled]="busy()"
-                    aria-label="Borrar este pago">
+                    aria-label="Borrar este abono">
               <i class="fa-solid fa-xmark" aria-hidden="true"></i>
             </button>
           </li>
@@ -308,8 +400,14 @@
                  [(ngModel)]="paymentDraft.date" required />
         </div>
         <div class="col-12 col-md-4">
-          <button type="submit" class="btn btn-sm btn-primary w-100" [disabled]="busy()">Anotar pago</button>
+          <button type="submit" class="btn btn-sm btn-primary w-100" [disabled]="busy()">Anotar abono</button>
         </div>
+        @if (debt.schedule) {
+          <div class="col-12 d-flex flex-wrap gap-1">
+            <button type="button" class="btn btn-sm btn-outline-primary" (click)="fillPayment(debt, false)">La cuota que toca</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" (click)="fillPayment(debt, true)">Todo lo que falta</button>
+          </div>
+        }
       </form>
     }
   </div>
