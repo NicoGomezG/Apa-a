@@ -30,9 +30,12 @@ const createBody = z.object({
   /** Plan en cuotas mensuales: ambos o ninguno (null en ambos lo quita). */
   installments: z.number().int().min(MIN_INSTALLMENTS).max(MAX_INSTALLMENTS).nullable().optional(),
   firstDueDate: day.nullable().optional(),
+  /** Solo al crear: cuotas que ya se pagaron (se anotan como un abono por cuota, en su vencimiento). */
+  paidInstallments: z.number().int().min(0).max(MAX_INSTALLMENTS - 1).optional(),
 });
 const updateBody = createBody
-  .omit({ direction: true, currency: true })
+  .omit({ direction: true, currency: true, paidInstallments: true })
+  .strict()
   .partial()
   .refine((value) => Object.values(value).some((item) => item !== undefined), 'Sin cambios');
 const paymentBody = z.object({ amount: positiveMoney, date: day });
@@ -98,18 +101,25 @@ export const debtsRoutes: FastifyPluginAsyncZod<DebtsRoutesDeps> = async (app, d
 
   app.post('/', { schema: { body: createBody } }, async (request, reply) => {
     const user = currentUser(request);
-    const { contactId, personName, description, installments, firstDueDate, ...rest } = request.body;
+    const { contactId, personName, description, installments, firstDueDate, paidInstallments = 0, ...rest } = request.body;
     const name = await resolvePerson(user.id, contactId, personName);
     if (!name) throw badRequest('Indica quién es la persona');
     const plan = { installments: installments ?? null, firstDueDate: firstDueDate ?? null };
     checkPlan(plan, rest.amount, rest.date);
-    const debt = await deps.debts.create(user.id, {
-      ...rest,
-      ...plan,
-      contactId: contactId ?? null,
-      personName: name,
-      description: description ?? null,
-    });
+    if (paidInstallments > 0 && (plan.installments === null || paidInstallments >= plan.installments)) {
+      throw badRequest('Las cuotas pagadas tienen que ser menos que el total de cuotas');
+    }
+    const paidQuotas =
+      paidInstallments > 0 && plan.installments !== null && plan.firstDueDate !== null
+        ? installmentSchedule(rest.amount, plan.installments, plan.firstDueDate, 0n)
+            .slice(0, paidInstallments)
+            .map((quota) => ({ amount: quota.amount, date: quota.dueDate }))
+        : [];
+    const debt = await deps.debts.create(
+      user.id,
+      { ...rest, ...plan, contactId: contactId ?? null, personName: name, description: description ?? null },
+      paidQuotas,
+    );
     await audit(user.id, 'finance.debt.created', 'debt', debt.id);
     return reply.status(201).send(toJson(debtView(debt)));
   });

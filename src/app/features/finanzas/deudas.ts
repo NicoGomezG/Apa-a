@@ -54,6 +54,45 @@ export function splitInstallments(amount: bigint, count: number): { quota: bigin
   return { quota, last: amount - quota * BigInt(count - 1) };
 }
 
+export type AmountMode = 'total' | 'quota';
+
+export interface PlanInput {
+  /** Lo escrito en "Monto": el total o el valor de cada cuota, según `mode`. */
+  amount: bigint;
+  mode: AmountMode;
+  count: number;
+  /** Cuotas ya pagadas (0 = recién parte). */
+  paid: number;
+  /** Vencimiento de la primera cuota o, si ya hay pagadas, de la próxima (la n.º paid + 1). */
+  dueDate: string;
+  /** "¿Desde cuándo?" */
+  date: string;
+  today: string;
+}
+
+/**
+ * Plan a enviar: total (cuota × N si se escribió la cuota), vencimiento de la primera cuota
+ * (contando hacia atrás desde la próxima) y fecha de la deuda (no puede ser posterior a la primera cuota).
+ */
+export function resolvePlan(input: PlanInput): { amount: bigint; firstDueDate: string; date: string } | { error: string } {
+  const { count, paid } = input;
+  if (!Number.isInteger(count) || count < 2 || count > 60) return { error: 'Las cuotas van de 2 a 60.' };
+  if (!Number.isInteger(paid) || paid < 0 || paid >= count) return { error: 'Las cuotas pagadas tienen que ser menos que el total.' };
+  if (!input.dueDate) return { error: 'Indica cuándo vence la cuota.' };
+  const amount = input.mode === 'quota' ? input.amount * BigInt(count) : input.amount;
+  if (amount < BigInt(count)) return { error: 'El monto no alcanza para tantas cuotas.' };
+  if (paid === 0) {
+    if (input.dueDate < input.date) return { error: 'La primera cuota tiene que vencer el día de la deuda o después.' };
+    return { amount, firstDueDate: input.dueDate, date: input.date };
+  }
+  // La última cuota pagada venció un mes antes de la próxima: no puede ser futura.
+  if (addMonths(input.dueDate, -1) > input.today) {
+    return { error: 'Si ya pagaste cuotas, la próxima tiene que vencer dentro de un mes como máximo.' };
+  }
+  const firstDueDate = addMonths(input.dueDate, -paid);
+  return { amount, firstDueDate, date: input.date < firstDueDate ? input.date : firstDueDate };
+}
+
 export interface PlanProgress {
   total: number;
   /** Cuotas pagadas completas. */
@@ -95,7 +134,12 @@ interface Draft {
   currency: string;
   date: string;
   inInstallments: boolean;
+  /** Si "Monto" es el total o el valor de cada cuota. */
+  amountMode: AmountMode;
   installments: number | null;
+  /** Solo al crear: cuántas cuotas ya se pagaron. */
+  paidInstallments: number | null;
+  /** Primera cuota o, con cuotas ya pagadas, la próxima. */
   firstDueDate: string;
 }
 
@@ -259,16 +303,31 @@ export class FinanzasDeudas {
       currency: this.profile.me()?.preferences.currency ?? 'CLP',
       date: todayIn(this.profile.timezone()),
       inInstallments: false,
+      amountMode: 'total',
       installments: 3,
+      paidInstallments: 0,
       firstDueDate: '',
     };
   }
 
+  /** Cuotas ya pagadas del formulario (solo al crear). */
+  protected draftPaid(): number {
+    return this.editingId() ? 0 : Number(this.draft.paidInstallments ?? 0) || 0;
+  }
+
   /** Vista previa de las cuotas del formulario. */
-  protected planPreview(): { quota: bigint; last: bigint } | null {
-    if (!this.draft.inInstallments || !this.draft.installments) return null;
-    const amount = parseMoneyInput(this.draft.amount, this.draft.currency);
-    return amount === null ? null : splitInstallments(amount, this.draft.installments);
+  protected planPreview(): { quota: bigint; last: bigint; total: bigint; left: number; leftAmount: bigint } | null {
+    const count = Number(this.draft.installments);
+    if (!this.draft.inInstallments || !count) return null;
+    const typed = parseMoneyInput(this.draft.amount, this.draft.currency);
+    if (typed === null || typed <= 0n) return null;
+    const total = this.draft.amountMode === 'quota' ? typed * BigInt(count) : typed;
+    const split = splitInstallments(total, count);
+    if (!split) return null;
+    const paid = this.draftPaid();
+    const left = paid >= 0 && paid < count ? count - paid : 0;
+    const leftAmount = left > 0 ? split.quota * BigInt(left - 1) + split.last : 0n;
+    return { ...split, total, left, leftAmount };
   }
 
   protected toggleInstallments(on: boolean): void {
@@ -295,7 +354,9 @@ export class FinanzasDeudas {
       currency: debt.currency,
       date: debt.date,
       inInstallments: debt.installments !== null,
+      amountMode: 'total',
       installments: debt.installments ?? 3,
+      paidInstallments: 0,
       firstDueDate: debt.firstDueDate ?? '',
     };
     this.formOpen.set(true);
@@ -308,8 +369,8 @@ export class FinanzasDeudas {
 
   protected async save(): Promise<void> {
     const draft = this.draft;
-    const amount = parseMoneyInput(draft.amount, draft.currency);
-    if (amount === null || amount <= 0n) {
+    const typed = parseMoneyInput(draft.amount, draft.currency);
+    if (typed === null || typed <= 0n) {
       this.status.set({ kind: 'error', message: 'Revisa el monto.' });
       return;
     }
@@ -319,16 +380,25 @@ export class FinanzasDeudas {
       this.status.set({ kind: 'error', message: 'Elige un contacto o escribe el nombre de la persona.' });
       return;
     }
+    let amount = typed;
+    let date = draft.date;
+    let firstDueDate: string | null = null;
+    const paid = this.draftPaid();
     if (draft.inInstallments) {
-      const count = Number(draft.installments);
-      if (!splitInstallments(amount, count) || count > 60) {
-        this.status.set({ kind: 'error', message: 'Las cuotas van de 2 a 60 (y el monto tiene que alcanzar).' });
+      const plan = resolvePlan({
+        amount: typed,
+        mode: draft.amountMode,
+        count: Number(draft.installments),
+        paid,
+        dueDate: draft.firstDueDate,
+        date: draft.date,
+        today: this.today(),
+      });
+      if ('error' in plan) {
+        this.status.set({ kind: 'error', message: plan.error });
         return;
       }
-      if (!draft.firstDueDate || draft.firstDueDate < draft.date) {
-        this.status.set({ kind: 'error', message: 'La primera cuota tiene que vencer el día de la deuda o después.' });
-        return;
-      }
+      ({ amount, date, firstDueDate } = plan);
     }
     const payload: DebtPayload = {
       direction: draft.direction,
@@ -337,9 +407,10 @@ export class FinanzasDeudas {
       description: draft.description.trim() || null,
       amount: amount.toString(),
       currency: draft.currency,
-      date: draft.date,
+      date,
       installments: draft.inInstallments ? Number(draft.installments) : null,
-      firstDueDate: draft.inInstallments ? draft.firstDueDate : null,
+      firstDueDate,
+      ...(draft.inInstallments && paid > 0 ? { paidInstallments: paid } : {}),
     };
     const id = this.editingId();
     const ok = await this.run(async () => {

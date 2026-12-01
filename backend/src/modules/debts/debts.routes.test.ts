@@ -103,6 +103,24 @@ describe('deudas', () => {
     expect(again.json().schedule).toHaveLength(4);
   });
 
+  it('en cuotas: se puede partir con cuotas ya pagadas (un abono por cuota, en su vencimiento)', async () => {
+    const created = await lend(ALICE, { amount: '120000', installments: 4, firstDueDate: '2026-10-10', paidInstallments: 2 });
+    expect(created.statusCode).toBe(201);
+    const debt = created.json();
+    expect(debt.payments.map((p: { amount: string; date: string }) => [p.amount, p.date])).toEqual([
+      ['30000', '2026-10-10'],
+      ['30000', '2026-11-10'],
+    ]);
+    expect(debt).toMatchObject({ paid: '60000', pending: '60000', lastPaymentDate: '2026-11-10' });
+    expect(debt.schedule.map((item: { paid: string }) => item.paid)).toEqual(['30000', '30000', '0', '0']);
+
+    // Sin plan, o con todas las cuotas pagadas, no corre.
+    expect((await lend(ALICE, { paidInstallments: 1 })).statusCode).toBe(400);
+    expect((await lend(ALICE, { installments: 3, firstDueDate: '2026-10-10', paidInstallments: 3 })).statusCode).toBe(400);
+    // Solo al crear.
+    expect((await call(ALICE, 'PATCH', `/${debt.id}`, { paidInstallments: 1 })).statusCode).toBe(400);
+  });
+
   it('valida el plan de cuotas', async () => {
     expect((await lend(ALICE, { installments: 3 })).statusCode).toBe(400);
     expect((await lend(ALICE, { firstDueDate: '2026-11-01' })).statusCode).toBe(400);

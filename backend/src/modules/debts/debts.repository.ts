@@ -38,7 +38,8 @@ export type DebtChanges = Partial<Omit<DebtInput, 'direction'>>;
 export interface DebtsRepository {
   list(userId: string): Promise<DebtRecord[]>;
   find(userId: string, id: string): Promise<DebtRecord | null>;
-  create(userId: string, data: DebtInput): Promise<DebtRecord>;
+  /** `payments`: abonos iniciales (cuotas ya pagadas), en la misma operación. */
+  create(userId: string, data: DebtInput, payments?: { amount: bigint; date: string }[]): Promise<DebtRecord>;
   update(userId: string, id: string, changes: DebtChanges): Promise<DebtRecord | null>;
   delete(userId: string, id: string): Promise<boolean>;
   addPayment(userId: string, debtId: string, data: { amount: bigint; date: string }): Promise<DebtPaymentRecord>;
@@ -85,14 +86,17 @@ export function createPrismaDebtsRepository(prisma: PrismaClient): DebtsReposito
 
     find,
 
-    async create(userId, data) {
-      const row = await prisma.debt.create({ data: {
+    async create(userId, data, payments = []) {
+      const row = await prisma.debt.create({
+        data: {
           ...data,
           userId,
           date: toDate(data.date),
           firstDueDate: data.firstDueDate ? toDate(data.firstDueDate) : null,
+          payments: { create: payments.map((payment) => ({ userId, amount: payment.amount, date: toDate(payment.date) })) },
         },
-        include, });
+        include,
+      });
       return fromRow(row);
     },
 

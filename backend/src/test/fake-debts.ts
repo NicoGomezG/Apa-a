@@ -27,8 +27,14 @@ export function createFakeDebts(people: ReturnType<typeof createFakePeople>) {
       const debt = owned(userId, id);
       return debt ? view(debt) : null;
     },
-    async create(userId, data) {
-      const debt = { ...data, id: nextId(), userId, createdAt: created, payments: [] };
+    async create(userId, data, payments = []) {
+      const debt = {
+        ...data,
+        id: nextId(),
+        userId,
+        createdAt: created,
+        payments: payments.map((payment): DebtPaymentRecord => ({ id: nextId(), ...payment, createdAt: created })),
+      };
       debts.push(debt);
       return view(debt);
     },

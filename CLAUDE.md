@@ -123,6 +123,9 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
   Plan en cuotas: `installments` + `first_due_date` (ambos o ninguno, CHECK en la base). El calendario no se guarda:
   `installmentSchedule` (`debts.math.ts`) lo arma con los abonos cubriendo las cuotas en orden; la vista previa del
   formulario (`splitInstallments` en `deudas.ts`) repite la regla de la última cuota. Atrasadas = vencidas antes de hoy (front).
+  Formulario: el monto puede ser el total o el valor de la cuota (total = cuota × N) y, al crear, "¿cuántas ya pagaste?"
+  (`paidInstallments`, solo en POST): el servidor anota un abono por cuota en su vencimiento. Con cuotas pagadas la fecha
+  pedida es la de la **próxima** cuota; `resolvePlan` (`deudas.ts`) calcula la primera hacia atrás y adelanta "¿Desde cuándo?" si hace falta.
 - Chat: `thread_key` = `friend:<a>:<b>` (par ordenado) o `group:<id>` (CHECK en la base). Sin tiempo
   real: el front pregunta cada 4 s con la conversación abierta (`?after=`, inclusive, se dedupe por id),
   15 s en la lista y 30 s para el contador (`ChatService.watchUnread`, en el Shell). Responder marca
@@ -205,6 +208,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 
 ## Historial (más reciente arriba, una línea por cambio)
 
+- 2026-12-01 · Deudas en cuotas: ingresar el valor de la cuota en vez del total, y en qué cuota vas (las pagadas quedan como abonos).
 - 2026-11-30 · Fix íconos como cuadrados en estados vacíos (pedían estilo regular, que Font Awesome Free no trae).
 - 2026-11-30 · Deudas en cuotas (me deben y debo): N cuotas mensuales, abonos cubren las cuotas en orden, atrasadas en rojo.
 - 2026-11-27 · Finanzas: pestañas en grilla (4 columnas en celular, barra que salta de línea en escritorio), sin deslizar.

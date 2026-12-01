@@ -417,6 +417,8 @@ export interface DebtPayload {
   date: string;
   installments: number | null;
   firstDueDate: string | null;
+  /** Solo al crear: cuotas que ya se pagaron (el servidor anota un abono por cuota). */
+  paidInstallments?: number;
 }
 
 // --- Cuentas fijas (agua, luz, internet…) -------------------------------------------

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysBetween, daysLabel, daysWithoutPayment, pendingTotals, planProgress, splitInstallments } from './deudas';
+import { daysBetween, daysLabel, daysWithoutPayment, pendingTotals, planProgress, resolvePlan, splitInstallments } from './deudas';
 
 describe('deudas', () => {
   it('cuenta los días entre fechas, también entre meses y años', () => {
@@ -39,6 +39,20 @@ describe('deudas', () => {
     expect(splitInstallments(90_000n, 3)).toEqual({ quota: 30_000n, last: 30_000n });
     expect(splitInstallments(90_000n, 1)).toBeNull();
     expect(splitInstallments(2n, 3)).toBeNull();
+  });
+
+  it('plan del formulario: total o valor de cuota, y cuotas ya pagadas', () => {
+    const base = { amount: 30_000n, count: 4, paid: 0, dueDate: '2026-12-10', date: '2026-12-01', today: '2026-12-01' };
+    expect(resolvePlan({ ...base, mode: 'total' })).toEqual({ amount: 30_000n, firstDueDate: '2026-12-10', date: '2026-12-01' });
+    // Con el valor de la cuota, el total es cuota × N.
+    expect(resolvePlan({ ...base, mode: 'quota' })).toEqual({ amount: 120_000n, firstDueDate: '2026-12-10', date: '2026-12-01' });
+    // Voy en la cuota 3 (2 pagadas): la primera venció 2 meses antes y la deuda parte ahí.
+    expect(resolvePlan({ ...base, mode: 'quota', paid: 2 })).toEqual({ amount: 120_000n, firstDueDate: '2026-10-10', date: '2026-10-10' });
+    // Si la próxima vence en más de un mes, la última "pagada" sería futura.
+    expect(resolvePlan({ ...base, mode: 'quota', paid: 2, dueDate: '2027-01-10' })).toHaveProperty('error');
+    expect(resolvePlan({ ...base, mode: 'quota', paid: 4 })).toHaveProperty('error');
+    expect(resolvePlan({ ...base, mode: 'total', dueDate: '2026-11-30' })).toHaveProperty('error');
+    expect(resolvePlan({ ...base, mode: 'total', amount: 3n })).toHaveProperty('error');
   });
 
   it('avance del plan: pagadas, la que toca y atrasadas', () => {

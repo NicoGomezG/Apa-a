@@ -106,8 +106,29 @@
         <label class="form-label" for="debtReason">¿Por qué? <span class="fw-normal">(opcional)</span></label>
         <input id="debtReason" name="description" class="form-control" maxlength="200" placeholder="Ej: Entradas del concierto" [(ngModel)]="draft.description" />
       </div>
+      <div class="col-12">
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" role="switch" id="debtInInstallments" name="inInstallments"
+                 [ngModel]="draft.inInstallments" (ngModelChange)="toggleInstallments($event)" />
+          <label class="form-check-label" for="debtInInstallments">Pagar en cuotas</label>
+        </div>
+        <p class="small mb-0 mt-1">
+          {{ draft.inInstallments ? 'Cuotas mensuales; los abonos van cubriendo las cuotas en orden.' : 'Sin cuotas: se abona lo que se pueda, cuando se pueda.' }}
+        </p>
+      </div>
+      @if (draft.inInstallments) {
+        <fieldset class="col-12">
+          <legend class="form-label fs-6 mb-1">¿Qué monto conoces?</legend>
+          <div class="btn-group" role="group">
+            <input type="radio" class="btn-check" name="amountMode" id="modeTotal" value="total" [(ngModel)]="draft.amountMode" />
+            <label class="btn btn-sm btn-outline-primary" for="modeTotal">El total</label>
+            <input type="radio" class="btn-check" name="amountMode" id="modeQuota" value="quota" [(ngModel)]="draft.amountMode" />
+            <label class="btn btn-sm btn-outline-primary" for="modeQuota">El valor de la cuota</label>
+          </div>
+        </fieldset>
+      }
       <div class="col-7 col-md-4">
-        <label class="form-label" for="debtAmount">Monto</label>
+        <label class="form-label" for="debtAmount">{{ !draft.inInstallments ? 'Monto' : draft.amountMode === 'quota' ? 'Valor de cada cuota' : 'Monto total' }}</label>
         <input id="debtAmount" name="amount" class="form-control" inputmode="decimal" placeholder="45.000" [(ngModel)]="draft.amount" required />
       </div>
       <div class="col-5 col-md-3">
@@ -122,41 +143,47 @@
         <label class="form-label" for="debtDate">¿Desde cuándo?</label>
         <input id="debtDate" name="date" type="date" class="form-control" [max]="today()" [(ngModel)]="draft.date" required />
       </div>
-      <div class="col-12">
-        <div class="form-check form-switch mb-0">
-          <input class="form-check-input" type="checkbox" role="switch" id="debtInInstallments" name="inInstallments"
-                 [ngModel]="draft.inInstallments" (ngModelChange)="toggleInstallments($event)" />
-          <label class="form-check-label" for="debtInInstallments">Pagar en cuotas</label>
-        </div>
-        <p class="small mb-0 mt-1">
-          {{ draft.inInstallments ? 'Cuotas mensuales; los abonos van cubriendo las cuotas en orden.' : 'Sin cuotas: se abona lo que se pueda, cuando se pueda.' }}
-        </p>
-      </div>
       @if (draft.inInstallments) {
         <div class="col-5 col-md-3">
           <label class="form-label" for="debtInstallments">Cuotas</label>
           <input id="debtInstallments" name="installments" type="number" class="form-control" min="2" max="60" step="1" inputmode="numeric"
                  [(ngModel)]="draft.installments" required />
         </div>
-        <div class="col-7 col-md-4">
-          <label class="form-label" for="debtFirstDue">Primera cuota vence</label>
-          <input id="debtFirstDue" name="firstDueDate" type="date" class="form-control" [min]="draft.date" [(ngModel)]="draft.firstDueDate" required />
+        @if (!editingId()) {
+          <div class="col-7 col-md-3">
+            <label class="form-label" for="debtPaidInstallments">¿Cuántas ya pagaste?</label>
+            <input id="debtPaidInstallments" name="paidInstallments" type="number" class="form-control" min="0" [max]="(draft.installments ?? 2) - 1"
+                   step="1" inputmode="numeric" [(ngModel)]="draft.paidInstallments" />
+          </div>
+        }
+        <div class="col-12 col-md-6">
+          <label class="form-label" for="debtFirstDue">
+            {{ draftPaid() > 0 ? 'La próxima cuota (n.º ' + (draftPaid() + 1) + ') vence' : 'Primera cuota vence' }}
+          </label>
+          <input id="debtFirstDue" name="firstDueDate" type="date" class="form-control" [min]="draftPaid() > 0 ? null : draft.date"
+                 [(ngModel)]="draft.firstDueDate" required />
         </div>
-        <div class="col-12 col-md-5 d-flex align-items-end">
-          @if (planPreview(); as preview) {
-            <p class="small mb-2" aria-live="polite">
+        @if (planPreview(); as preview) {
+          <div class="col-12">
+            <p class="small mb-0" aria-live="polite">
               @if (preview.quota === preview.last) {
                 {{ draft.installments }} cuotas de <strong>{{ preview.quota | money: draft.currency }}</strong>
               } @else {
                 {{ (draft.installments ?? 0) - 1 }} de <strong>{{ preview.quota | money: draft.currency }}</strong> y la última de
                 <strong>{{ preview.last | money: draft.currency }}</strong>
               }
-              @if (draft.firstDueDate) {
+              @if (draft.amountMode === 'quota') {
+                · total <strong>{{ preview.total | money: draft.currency }}</strong>
+              }
+              @if (draftPaid() > 0 && preview.left > 0) {
+                · te quedan {{ quotasLabel(preview.left) }} (<strong>{{ preview.leftAmount | money: draft.currency }}</strong>); las pagadas
+                se anotan como abonos en su vencimiento
+              } @else if (draft.firstDueDate) {
                 · mensuales desde el {{ formatDay(draft.firstDueDate, true) }}
               }
             </p>
-          }
-        </div>
+          </div>
+        }
       }
       <div class="col-12 d-flex flex-wrap gap-2">
         <button class="btn btn-primary" type="submit" [disabled]="busy()">{{ busy() ? 'Guardando…' : 'Guardar' }}</button>
