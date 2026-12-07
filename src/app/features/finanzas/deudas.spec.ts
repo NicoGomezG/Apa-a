@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysBetween, daysLabel, daysWithoutPayment, pendingTotals, planProgress, resolvePlan, splitInstallments } from './deudas';
+import { daysBetween, daysLabel, daysWithoutPayment, planProgress, resolvePlan, splitInstallments } from './deudas';
 
 describe('deudas', () => {
   it('cuenta los días entre fechas, también entre meses y años', () => {
@@ -18,20 +18,6 @@ describe('deudas', () => {
     expect(daysLabel(0)).toBe('Hoy');
     expect(daysLabel(1)).toBe('1 día');
     expect(daysLabel(1200)).toBe('1.200 días');
-  });
-
-  it('suma lo pendiente por moneda e ignora las pagadas', () => {
-    expect(
-      pendingTotals([
-        { pending: '25000', currency: 'CLP', status: 'pending' },
-        { pending: '5000', currency: 'CLP', status: 'pending' },
-        { pending: '0', currency: 'CLP', status: 'paid' },
-        { pending: '1999', currency: 'USD', status: 'pending' },
-      ]),
-    ).toEqual([
-      { currency: 'CLP', amount: 30_000n },
-      { currency: 'USD', amount: 1_999n },
-    ]);
   });
 
   it('vista previa de cuotas: iguales y la última con el resto (como el servidor)', () => {

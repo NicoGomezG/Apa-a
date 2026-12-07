@@ -1,12 +1,14 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { badRequest, notFound } from '../../lib/errors.js';
+import { convertToClp, type ExchangeRates } from '../../lib/exchange-rates.js';
 import { day, optionalText, positiveMoney } from '../../lib/schemas.js';
 import { currentUser } from '../../plugins/auth.js';
 import type { AuditAction, AuditRepository } from '../audit/audit.repository.js';
 import { toJson } from '../finance/finance.routes.js';
 import { SUPPORTED_CURRENCIES } from '../finance/finance.types.js';
 import type { PeopleRepository } from '../people/people.repository.js';
+import { groupDebts } from './debts.groups.js';
 import { installmentSchedule, MAX_INSTALLMENTS, MIN_INSTALLMENTS } from './debts.math.js';
 import { DEBT_DIRECTIONS, type DebtRecord, type DebtsRepository } from './debts.repository.js';
 
@@ -14,6 +16,8 @@ export interface DebtsRoutesDeps {
   debts: DebtsRepository;
   people: PeopleRepository;
   audit: AuditRepository;
+  /** Para sumar todo en pesos. */
+  rates: ExchangeRates;
 }
 
 const idParams = z.object({ id: z.uuid() });
@@ -97,6 +101,40 @@ export const debtsRoutes: FastifyPluginAsyncZod<DebtsRoutesDeps> = async (app, d
   app.get('/', async (request) => {
     const user = currentUser(request);
     return toJson((await deps.debts.list(user.id)).map(debtView));
+  });
+
+  /**
+   * Deudas a mano + las que salen de los gastos compartidos (propios y de amigos), con lo
+   * pendiente en pesos para sumar. Si no hay tipo de cambio, `pendingClp` queda null.
+   */
+  app.get('/overview', async (request) => {
+    const user = currentUser(request);
+    const [debts, own, shared, contacts] = await Promise.all([
+      deps.debts.list(user.id),
+      deps.people.listGroups(user.id),
+      deps.people.listSharedGroups(user.id),
+      deps.people.listContacts(user.id),
+    ]);
+    const rates = new Map<string, Awaited<ReturnType<ExchangeRates['toClp']>>>();
+    const toClp = async (amount: bigint, currency: string): Promise<bigint | null> => {
+      if (currency === 'CLP') return amount;
+      if (!rates.has(currency)) rates.set(currency, await deps.rates.toClp(currency));
+      const rate = rates.get(currency);
+      return rate ? convertToClp(amount, currency, rate) : null;
+    };
+    const manual = await Promise.all(
+      debts.map(async (debt) => {
+        const view = debtView(debt);
+        return { ...view, pendingClp: await toClp(view.pending, debt.currency) };
+      }),
+    );
+    const groups = await Promise.all(
+      groupDebts(user.id, own, shared, contacts).map(async (item) => ({
+        ...item,
+        pendingClp: item.status === 'pending' ? await toClp(item.amount, item.currency) : 0n,
+      })),
+    );
+    return toJson({ debts: manual, groups });
   });
 
   app.post('/', { schema: { body: createBody } }, async (request, reply) => {

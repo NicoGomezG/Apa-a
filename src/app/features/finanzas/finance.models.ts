@@ -405,6 +405,33 @@ export interface Debt {
   lastPaymentDate: string | null;
   /** Fecha del abono que dejó la deuda en cero. */
   paidAt: string | null;
+  /** Lo pendiente en pesos (solo en el resumen; null si no hay tipo de cambio). */
+  pendingClp?: string | null;
+}
+
+/** Deuda que sale de un gasto compartido (calculada desde el grupo; se paga en el grupo). */
+export interface GroupDebt {
+  key: string;
+  groupId: string;
+  groupName: string;
+  groupDate: string | null;
+  /** true = grupo de otra persona (se abre en /personas/compartidos/:id). */
+  shared: boolean;
+  direction: DebtDirection;
+  personName: string;
+  contactId: string | null;
+  /** Pendiente: lo que falta. Saldado: lo que se pagaron entre ustedes. */
+  amount: string;
+  currency: string;
+  status: 'pending' | 'settled';
+  date: string | null;
+  /** Lo pendiente en pesos ('0' si está saldado; null si no hay tipo de cambio). */
+  pendingClp: string | null;
+}
+
+export interface DebtsOverview {
+  debts: Debt[];
+  groups: GroupDebt[];
 }
 
 export interface DebtPayload {

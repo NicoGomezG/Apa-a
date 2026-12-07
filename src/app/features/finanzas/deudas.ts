@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { formatDay, moneyToInput, parseMoneyInput, todayIn } from '../../core/format/format';
 import { MoneyPipe } from '../../core/format/money.pipe';
 import { apiErrorMessage } from '../../core/http-errors';
@@ -9,7 +10,8 @@ import { EmptyState } from '../../shared/ui/empty-state';
 import type { Contact } from '../personas/people.models';
 import { PeopleService } from '../personas/people.service';
 import { addMonths } from '../salud/salud.models';
-import { CURRENCIES, type Debt, type DebtDirection, type DebtPayload } from './finance.models';
+import { clpTotals, personBalances } from './debts.overview';
+import { CURRENCIES, type Debt, type DebtDirection, type DebtPayload, type GroupDebt } from './finance.models';
 import { FinanceService } from './finance.service';
 
 type Status = { kind: 'success' | 'error'; message: string } | null;
@@ -35,16 +37,6 @@ export function daysLabel(days: number): string {
   if (days === 0) return 'Hoy';
   if (days === 1) return '1 día';
   return `${days.toLocaleString('es-CL')} días`;
-}
-
-/** Totales pendientes por moneda (para "Te deben" / "Debes"). */
-export function pendingTotals(debts: Pick<Debt, 'pending' | 'currency' | 'status'>[]): { currency: string; amount: bigint }[] {
-  const totals = new Map<string, bigint>();
-  for (const debt of debts) {
-    if (debt.status !== 'pending') continue;
-    totals.set(debt.currency, (totals.get(debt.currency) ?? 0n) + BigInt(debt.pending));
-  }
-  return [...totals].map(([currency, amount]) => ({ currency, amount }));
 }
 
 /** Vista previa del plan: cuotas iguales y la última con el resto (igual que el servidor). */
@@ -145,7 +137,7 @@ interface Draft {
 
 @Component({
   selector: 'app-finanzas-deudas',
-  imports: [FormsModule, NgTemplateOutlet, MoneyPipe, EmptyState],
+  imports: [FormsModule, NgTemplateOutlet, RouterLink, MoneyPipe, EmptyState],
   templateUrl: './deudas.html',
   styles: `
     .totals {
@@ -185,6 +177,9 @@ interface Draft {
     .flex-none {
       flex: none;
     }
+    .person-row + .person-row {
+      border-top: 1px solid var(--bs-border-color);
+    }
     .quota-icon {
       width: 1rem;
       text-align: center;
@@ -193,7 +188,7 @@ interface Draft {
 })
 export class FinanzasDeudas {
   private readonly finance = inject(FinanceService);
-  private readonly people = inject(PeopleService);
+  private readonly peopleService = inject(PeopleService);
   private readonly profile = inject(ProfileService);
 
   protected readonly currencies = CURRENCIES;
@@ -206,6 +201,8 @@ export class FinanzasDeudas {
   protected readonly lateAfter = 30;
 
   protected readonly debts = signal<Debt[]>([]);
+  /** Lo que sale de los gastos compartidos (no se edita aquí: se paga en el grupo). */
+  protected readonly groupDebts = signal<GroupDebt[]>([]);
   protected readonly contacts = signal<Contact[]>([]);
   protected readonly loading = signal(true);
   protected readonly busy = signal(false);
@@ -223,10 +220,21 @@ export class FinanzasDeudas {
   protected readonly today = computed(() => todayIn(this.profile.timezone()));
   protected readonly owedToMe = computed(() => this.debts().filter((debt) => debt.direction === 'owed_to_me'));
   protected readonly iOwe = computed(() => this.debts().filter((debt) => debt.direction === 'i_owe'));
-  protected readonly owedTotals = computed(() => pendingTotals(this.owedToMe()));
-  protected readonly oweTotals = computed(() => pendingTotals(this.iOwe()));
-  protected readonly owedPeople = computed(() => this.peopleCount(this.owedToMe()));
-  protected readonly owePeople = computed(() => this.peopleCount(this.iOwe()));
+  /** Totales en pesos: deudas a mano + gastos compartidos. */
+  protected readonly totals = computed(() => clpTotals({ debts: this.debts(), groups: this.groupDebts() }));
+  /** Saldo neto con cada persona (en pesos). */
+  protected readonly people = computed(() => personBalances({ debts: this.debts(), groups: this.groupDebts() }));
+  protected readonly showPeople = signal(false);
+
+  /** Deudas de gastos compartidos del lado visible; las saldadas solo con «Ver pagadas». */
+  protected readonly groupRows = computed(() =>
+    this.groupDebts()
+      .filter((item) => item.direction === this.view() && (this.showPaid() || item.status === 'pending'))
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+        return (b.date ?? '').localeCompare(a.date ?? '');
+      }),
+  );
 
   /** Lista visible: pendientes primero (las más antiguas sin pago arriba), luego pagadas. */
   protected readonly rows = computed(() => {
@@ -250,22 +258,20 @@ export class FinanzasDeudas {
       });
   });
   protected readonly paidCount = computed(
-    () => (this.view() === 'owed_to_me' ? this.owedToMe() : this.iOwe()).filter((debt) => debt.status === 'paid').length,
+    () =>
+      (this.view() === 'owed_to_me' ? this.owedToMe() : this.iOwe()).filter((debt) => debt.status === 'paid').length +
+      this.groupDebts().filter((item) => item.direction === this.view() && item.status === 'settled').length,
   );
 
   constructor() {
     void this.load();
   }
 
-  private peopleCount(debts: Debt[]): number {
-    return new Set(debts.filter((debt) => debt.status === 'pending').map((debt) => debt.contactId ?? debt.personName.toLowerCase()))
-      .size;
-  }
-
   private async load(): Promise<void> {
     try {
-      const [debts, contacts] = await Promise.all([this.finance.debts(), this.people.contacts().catch(() => [])]);
-      this.debts.set(debts);
+      const [overview, contacts] = await Promise.all([this.finance.debtsOverview(), this.peopleService.contacts().catch(() => [])]);
+      this.debts.set(overview.debts);
+      this.groupDebts.set(overview.groups);
       this.contacts.set(contacts.sort((a, b) => a.name.localeCompare(b.name)));
     } catch (error) {
       this.status.set({ kind: 'error', message: apiErrorMessage(error, 'No pudimos cargar tus deudas.') });
@@ -279,6 +285,7 @@ export class FinanzasDeudas {
     this.status.set(null);
     try {
       await action();
+      void this.refreshTotals();
       if (success) this.status.set({ kind: 'success', message: success });
       return true;
     } catch (error) {
@@ -287,6 +294,30 @@ export class FinanzasDeudas {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /** Vuelve a pedir el resumen para tener lo pendiente en pesos al día (si falla, queda lo que había). */
+  private async refreshTotals(): Promise<void> {
+    try {
+      const overview = await this.finance.debtsOverview();
+      this.debts.set(overview.debts);
+      this.groupDebts.set(overview.groups);
+    } catch {
+      // La próxima carga lo corrige.
+    }
+  }
+
+  /** Enlace al grupo donde se paga esa deuda. */
+  protected groupLink(item: GroupDebt): string[] {
+    return item.shared ? ['/personas/compartidos', item.groupId] : ['/personas/gastos', item.groupId];
+  }
+
+  protected abs(value: bigint): bigint {
+    return value < 0n ? -value : value;
+  }
+
+  protected sign(value: bigint): number {
+    return value > 0n ? 1 : value < 0n ? -1 : 0;
   }
 
   private replace(debt: Debt): void {

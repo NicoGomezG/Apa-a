@@ -84,7 +84,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 | Agenda: calendario, feriados CL, pagos del mes con estado pagado/por pagar/sin confirmar, cumpleaños | ✅ | `features/agenda`, `core/calendar`, `GET /finance/calendar` |
 | Personas: contactos + cumpleaños, gastos compartidos (iguales / montos / ítems de boleta, propina 10 %), saldos, pagos, enlace invitados | ✅ (sin probar en navegador) | `modules/people`, `features/personas`, `features/public` |
 | Personas etapa 3: amigos (invitación por enlace o QR), cumpleaños propio, grupos compartidos con amigos (ven, informan pagos, el dueño confirma, recordatorio) | ✅ (sin probar en navegador) | `modules/friends`, `people.shared.routes.ts`, `features/personas/amigos.ts`, `compartido-conmigo.ts`, `unirse.ts` |
-| Finanzas → Deudas: me deben / debo, con abonos o plan en cuotas mensuales, días sin pagar, cuotas atrasadas y fecha de pago | ✅ (sin probar en navegador; migración pendiente) | `modules/debts` (`/finance/debts`), `features/finanzas/deudas.*` |
+| Finanzas → Deudas: me deben / debo, con abonos o plan en cuotas mensuales, días sin pagar, cuotas atrasadas y fecha de pago; suma los saldos de gastos compartidos (propios y de amigos), todo en CLP, por persona y en la lista de contactos | ✅ (sin probar en navegador; migración pendiente) | `modules/debts` (`/finance/debts`), `features/finanzas/deudas.*` |
 | Finanzas → Cuentas fijas: agua, luz, internet… con monto estimado, pago real de cada mes ("Pagada"), suman al gasto base, en Agenda y próximos pagos | ✅ (sin probar en navegador; migración pendiente) | `modules/bills` (`/finance/bills`), `features/finanzas/cuentas-fijas.*` |
 | Chat: entre amigos (ex amigos = solo lectura) y por grupo de gastos, no leídos en la navegación | ✅ (sin probar en navegador) | `modules/chat`, `features/personas/chat-thread.ts`, `mensajes.ts`, `chat.service.ts` |
 | Salud fase A: consultas por especialidad, "repetir en" 1/6/12 meses o fecha a mano, próximos controles ("Ya fui"), en la Agenda | ✅ (sin probar en navegador; migración pendiente) | `modules/health` (`/health/visits`), `features/salud` |
@@ -126,6 +126,11 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
   Formulario: el monto puede ser el total o el valor de la cuota (total = cuota × N) y, al crear, "¿cuántas ya pagaste?"
   (`paidInstallments`, solo en POST): el servidor anota un abono por cuota en su vencimiento. Con cuotas pagadas la fecha
   pedida es la de la **próxima** cuota; `resolvePlan` (`deudas.ts`) calcula la primera hacia atrás y adelanta "¿Desde cuándo?" si hace falta.
+- Deudas + gastos compartidos: `GET /finance/debts/overview` = deudas a mano + `groupDebts` (`debts.groups.ts`), que **no se guardan**:
+  salen de las transferencias de `groupView` donde participas (propios: `isMe`; de amigos: `linked_user_id`). Grupo saldado = historial
+  con los pagos confirmados entre ustedes. Persona = tu contacto (por `contactId` o por amistad vía `friend_user_id`) o el nombre; en grupos
+  de otros solo se cruza por amistad y nunca salen ids de cuenta. Todo lleva `pendingClp` (USD/EUR al observado; null si no hay tipo de cambio)
+  y el front suma en pesos (`features/finanzas/debts.overview.ts`: totales, por persona y saldo en la lista de Contactos).
 - Chat: `thread_key` = `friend:<a>:<b>` (par ordenado) o `group:<id>` (CHECK en la base). Sin tiempo
   real: el front pregunta cada 4 s con la conversación abierta (`?after=`, inclusive, se dedupe por id),
   15 s en la lista y 30 s para el contador (`ChatService.watchUnread`, en el Shell). Responder marca
@@ -208,6 +213,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 
 ## Historial (más reciente arriba, una línea por cambio)
 
+- 2026-12-07 · Deudas suma los gastos compartidos (me deben / debo por grupo, saldados como historial), todo en CLP, por persona y en Contactos.
 - 2026-12-01 · Deudas en cuotas: ingresar el valor de la cuota en vez del total, y en qué cuota vas (las pagadas quedan como abonos).
 - 2026-11-30 · Fix íconos como cuadrados en estados vacíos (pedían estilo regular, que Font Awesome Free no trae).
 - 2026-11-30 · Deudas en cuotas (me deben y debo): N cuotas mensuales, abonos cubren las cuotas en orden, atrasadas en rojo.

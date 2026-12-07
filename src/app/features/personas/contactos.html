@@ -161,6 +161,17 @@
                   <a class="text-break" [href]="'mailto:' + contact.email"><i class="fa-solid fa-envelope me-1" aria-hidden="true"></i>{{ contact.email }}</a>
                 }
               </div>
+              @if (balances().get(contact.id); as balance) {
+                <a class="small d-inline-block mt-1" routerLink="/finanzas/deudas"
+                   [attr.aria-label]="'Ver deudas con ' + contact.name">
+                  <i class="fa-solid fa-hand-holding-dollar me-1" aria-hidden="true"></i>
+                  @switch (sign(balance.net)) {
+                    @case (1) { Te debe {{ balance.net | money: 'CLP' }} }
+                    @case (-1) { Le debes {{ abs(balance.net) | money: 'CLP' }} }
+                    @default { Quedan a mano }
+                  }
+                </a>
+              }
               @if (contact.notes) {
                 <div class="small mt-1 text-break">{{ contact.notes }}</div>
               }

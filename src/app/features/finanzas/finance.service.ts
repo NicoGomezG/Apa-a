@@ -8,6 +8,7 @@ import type {
   BillsMonth,
   Debt,
   DebtPayload,
+  DebtsOverview,
   ExchangeRate,
   Account,
   AccountPayload,
@@ -104,6 +105,10 @@ export class FinanceService {
   // --- Deudas ---
   debts() {
     return this.get<Debt[]>('/debts');
+  }
+  /** Deudas a mano + las de gastos compartidos, con lo pendiente en pesos. */
+  debtsOverview() {
+    return this.get<DebtsOverview>('/debts/overview');
   }
   createDebt(payload: DebtPayload) {
     return firstValueFrom(this.http.post<Debt>(`${this.api}/debts`, payload));

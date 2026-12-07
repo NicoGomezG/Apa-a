@@ -1,10 +1,14 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { daysUntilLabel, MONTH_NAMES, nextBirthday, upcomingBirthdays } from '../../core/calendar/birthdays';
 import { formatDay, todayIn } from '../../core/format/format';
+import { MoneyPipe } from '../../core/format/money.pipe';
 import { apiErrorMessage } from '../../core/http-errors';
 import { ProfileService } from '../../core/profile/profile.service';
 import { EmptyState } from '../../shared/ui/empty-state';
+import { balancesByContact, type PersonBalance } from '../finanzas/debts.overview';
+import { FinanceService } from '../finanzas/finance.service';
 import { RELATIONSHIP_LABELS, RELATIONSHIPS, type Contact, type ContactPayload, type Relationship } from './people.models';
 import { PeopleService } from './people.service';
 
@@ -44,7 +48,7 @@ const normalize = (value: string) =>
 
 @Component({
   selector: 'app-personas-contactos',
-  imports: [FormsModule, EmptyState],
+  imports: [FormsModule, RouterLink, MoneyPipe, EmptyState],
   templateUrl: './contactos.html',
   styles: `
     .avatar {
@@ -70,6 +74,7 @@ const normalize = (value: string) =>
 export class PersonasContactos {
   private readonly people = inject(PeopleService);
   private readonly profile = inject(ProfileService);
+  private readonly finance = inject(FinanceService);
 
   protected readonly relationships = RELATIONSHIPS;
   protected readonly relationshipLabels = RELATIONSHIP_LABELS;
@@ -78,6 +83,8 @@ export class PersonasContactos {
   protected readonly daysUntilLabel = daysUntilLabel;
 
   protected readonly contacts = signal<Contact[]>([]);
+  /** Saldo con cada contacto: deudas a mano + gastos compartidos, en pesos. */
+  protected readonly balances = signal<Map<string, PersonBalance>>(new Map());
   protected readonly loading = signal(true);
   protected readonly status = signal<{ kind: 'success' | 'error'; message: string } | null>(null);
   protected readonly formOpen = signal(false);
@@ -104,12 +111,26 @@ export class PersonasContactos {
 
   private async load(): Promise<void> {
     try {
-      this.contacts.set(await this.people.contacts());
+      const [contacts, overview] = await Promise.all([
+        this.people.contacts(),
+        // Si falla, la lista se muestra igual, sin saldos.
+        this.finance.debtsOverview().catch(() => null),
+      ]);
+      this.contacts.set(contacts);
+      if (overview) this.balances.set(balancesByContact(overview));
     } catch (error) {
       this.status.set({ kind: 'error', message: apiErrorMessage(error, 'No pudimos cargar tus contactos.') });
     } finally {
       this.loading.set(false);
     }
+  }
+
+  protected sign(value: bigint): number {
+    return value > 0n ? 1 : value < 0n ? -1 : 0;
+  }
+
+  protected abs(value: bigint): bigint {
+    return value < 0n ? -value : value;
   }
 
   protected dayOptions(): number[] {

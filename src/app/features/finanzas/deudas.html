@@ -4,35 +4,65 @@
   </div>
 }
 
-<!-- Totales -->
+<!-- Totales (en pesos: deudas a mano + gastos compartidos) -->
 <div class="totals mb-3">
   <section class="apana-card total-card" aria-labelledby="te-deben">
     <h2 id="te-deben" class="text-caption mb-0">
       <i class="fa-solid fa-arrow-down me-1" aria-hidden="true"></i>Te deben
     </h2>
-    @if (owedTotals().length === 0) {
-      <span class="display-stat">{{ 0 | money: draft.currency }}</span>
-    } @else {
-      @for (total of owedTotals(); track total.currency) {
-        <span class="display-stat">{{ total.amount | money: total.currency }}</span>
-      }
-    }
-    <span class="small">{{ owedPeople() === 1 ? '1 persona' : owedPeople() + ' personas' }}</span>
+    <span class="display-stat">{{ totals().owedToMe | money: 'CLP' }}</span>
+    <span class="small">{{ totals().owedPeople === 1 ? '1 persona' : totals().owedPeople + ' personas' }}</span>
   </section>
   <section class="apana-card total-card" aria-labelledby="debes">
     <h2 id="debes" class="text-caption mb-0">
       <i class="fa-solid fa-arrow-up me-1" aria-hidden="true"></i>Debes
     </h2>
-    @if (oweTotals().length === 0) {
-      <span class="display-stat">{{ 0 | money: draft.currency }}</span>
-    } @else {
-      @for (total of oweTotals(); track total.currency) {
-        <span class="display-stat">{{ total.amount | money: total.currency }}</span>
-      }
-    }
-    <span class="small">{{ owePeople() === 1 ? '1 persona' : owePeople() + ' personas' }}</span>
+    <span class="display-stat">{{ totals().iOwe | money: 'CLP' }}</span>
+    <span class="small">{{ totals().owePeople === 1 ? '1 persona' : totals().owePeople + ' personas' }}</span>
   </section>
 </div>
+<p class="small mb-3">
+  Suma lo que anotaste aquí y lo de tus gastos compartidos, en pesos (dólar y euro al valor observado de hoy).
+  @if (totals().missing > 0) {
+    <strong>{{ totals().missing === 1 ? '1 deuda en otra moneda queda' : totals().missing + ' deudas en otra moneda quedan' }} fuera: no pudimos obtener el tipo de cambio.</strong>
+  }
+</p>
+
+<!-- Por persona -->
+@if (people().length > 0) {
+  <section class="apana-card mb-3" aria-labelledby="por-persona">
+    <div class="d-flex justify-content-between align-items-center gap-2">
+      <h2 id="por-persona" class="apana-section-title mb-0">
+        <i class="fa-solid fa-user-group" aria-hidden="true"></i>Por persona
+      </h2>
+      <button type="button" class="btn btn-sm btn-outline-primary" (click)="showPeople.set(!showPeople())" [attr.aria-expanded]="showPeople()"
+              aria-controls="lista-personas">
+        {{ showPeople() ? 'Ocultar' : 'Ver ' + (people().length === 1 ? '1 persona' : people().length + ' personas') }}
+      </button>
+    </div>
+    @if (showPeople()) {
+      <ul id="lista-personas" class="list-unstyled mb-0 mt-2">
+        @for (person of people(); track person.key) {
+          <li class="person-row d-flex justify-content-between align-items-center gap-2 py-2">
+            <div class="min-w-0">
+              <div class="fw-semibold text-truncate">{{ person.name }}</div>
+              @if (sign(person.owedToMe) > 0 && sign(person.iOwe) > 0) {
+                <div class="small">Te debe {{ person.owedToMe | money: 'CLP' }} · le debes {{ person.iOwe | money: 'CLP' }}</div>
+              }
+            </div>
+            <div class="text-end flex-none">
+              @switch (sign(person.net)) {
+                @case (1) { <span class="small">te debe</span> <span class="fw-semibold">{{ person.net | money: 'CLP' }}</span> }
+                @case (-1) { <span class="small">le debes</span> <span class="fw-semibold">{{ abs(person.net) | money: 'CLP' }}</span> }
+                @default { <span class="small">quedan a mano</span> }
+              }
+            </div>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+}
 
 <!-- Selector y acciones -->
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -196,15 +226,15 @@
 <!-- Lista -->
 @if (loading()) {
   <p role="status">Cargando…</p>
-} @else if (rows().length === 0) {
+} @else if (rows().length === 0 && groupRows().length === 0) {
   <section class="apana-card">
     <app-empty-state
       [icon]="view() === 'owed_to_me' ? 'fa-hand-holding-dollar' : 'fa-face-smile'"
       [title]="view() === 'owed_to_me' ? 'Nadie te debe plata' : 'No le debes plata a nadie'"
-      [description]="paidCount() > 0 ? 'Las que ya se pagaron están en «Ver pagadas».' : 'Anota un préstamo para saber cuánto falta y hace cuántos días que no pagan.'"
+      [description]="paidCount() > 0 ? 'Las que ya se pagaron están en «Ver pagadas».' : 'Anota un préstamo o agrega un gasto compartido: lo que quede pendiente aparece aquí.'"
     />
   </section>
-} @else {
+} @else if (rows().length > 0) {
   <section class="apana-card p-0" [attr.aria-label]="view() === 'owed_to_me' ? 'Personas que te deben' : 'Personas a las que les debes'">
     <!-- Escritorio y tablet: tabla -->
     <div class="table-responsive d-none d-md-block">
@@ -238,6 +268,9 @@
                   <span class="badge text-bg-light"><i class="fa-solid fa-check me-1" aria-hidden="true"></i>Pagada</span>
                 } @else {
                   {{ debt.pending | money: debt.currency }}
+                  @if (debt.currency !== 'CLP' && debt.pendingClp) {
+                    <div class="small fw-normal">≈ {{ debt.pendingClp | money: 'CLP' }}</div>
+                  }
                 }
               </td>
               <td>{{ formatDay(debt.date, true) }}</td>
@@ -310,6 +343,49 @@
               <ng-container *ngTemplateOutlet="paymentsPanel; context: { $implicit: debt }" />
             </div>
           }
+        </li>
+      }
+    </ul>
+  </section>
+}
+
+<!-- De gastos compartidos (se pagan en el grupo) -->
+@if (!loading() && groupRows().length > 0) {
+  <section class="apana-card mt-3" aria-labelledby="de-grupos">
+    <h2 id="de-grupos" class="apana-section-title">
+      <i class="fa-solid fa-people-group" aria-hidden="true"></i>De gastos compartidos
+    </h2>
+    <p class="small">Salen de los saldos de cada grupo y se actualizan solos. Los pagos se anotan en el grupo.</p>
+    <ul class="list-unstyled mb-0">
+      @for (item of groupRows(); track item.key) {
+        <li class="person-row d-flex flex-wrap justify-content-between align-items-center gap-2 py-2" [class.paid-row]="item.status === 'settled'">
+          <div class="min-w-0">
+            <div class="fw-semibold text-truncate">{{ item.personName }}</div>
+            <div class="small">
+              <i class="fa-solid fa-receipt me-1" aria-hidden="true"></i>{{ item.groupName }}
+              @if (item.shared) { · grupo de un amigo }
+              @if (item.status === 'settled') {
+                · saldado{{ item.date ? ' el ' + formatDay(item.date) : '' }}
+              } @else if (item.date) {
+                · último gasto el {{ formatDay(item.date) }}
+              }
+            </div>
+          </div>
+          <div class="d-flex align-items-center gap-2 ms-auto">
+            <div class="text-end">
+              @if (item.status === 'settled') {
+                <span class="badge text-bg-light"><i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ item.direction === 'owed_to_me' ? 'Te pagó' : 'Pagaste' }} {{ item.amount | money: item.currency }}</span>
+              } @else {
+                <div class="fw-semibold">{{ item.amount | money: item.currency }}</div>
+                @if (item.currency !== 'CLP' && item.pendingClp) {
+                  <div class="small">≈ {{ item.pendingClp | money: 'CLP' }}</div>
+                }
+              }
+            </div>
+            <a class="btn btn-sm btn-outline-primary" [routerLink]="groupLink(item)">
+              {{ item.status === 'pending' ? (item.direction === 'i_owe' ? 'Pagar en el grupo' : 'Ver grupo') : 'Ver grupo' }}
+            </a>
+          </div>
         </li>
       }
     </ul>
