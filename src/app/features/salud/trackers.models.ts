@@ -185,15 +185,71 @@ export function dosesOn(tracker: HealthTracker, day: string, now: { day: string;
   return doses;
 }
 
-/** Próxima toma sin marcar desde ahora (o null si el tratamiento terminó). */
+/**
+ * Próxima toma sin marcar desde ahora (o null si el tratamiento terminó). Las que ya se marcaron
+ * por adelantado (p. ej. "Omitir") se saltan.
+ */
 export function nextDose(tracker: HealthTracker, now: { day: string; minute: number }): Dose | null {
   if (!tracker.everyHours || !tracker.startTime) return null;
   const step = tracker.everyHours * 60;
   const start = clock(tracker.startDate, timeToMinute(tracker.startTime));
-  const number = Math.max(0, Math.ceil((clock(now.day, now.minute) - start) / step));
   const total = doseCount(tracker);
+  const marked = new Set(tracker.events.map((event) => event.doseNumber).filter((value) => value !== null));
+  let number = Math.max(0, Math.ceil((clock(now.day, now.minute) - start) / step));
+  while (marked.has(number)) number += 1;
   if (total !== null && number >= total) return null;
   return doseFor(tracker, number, now);
+}
+
+/** Ventana para marcar tomas atrasadas: las de las últimas 24 h siguen apareciendo aunque cambie el día. */
+export const DUE_WINDOW_MINUTES = MINUTES_PER_DAY;
+
+/**
+ * Tomas que ya pasaron y no se marcan, de las últimas 24 h (incluye las de ayer y la última de un
+ * tratamiento que ya terminó). De la más antigua a la más reciente.
+ */
+export function pendingDoses(tracker: HealthTracker, now: { day: string; minute: number }): Dose[] {
+  if (!tracker.everyHours || !tracker.startTime) return [];
+  const step = tracker.everyHours * 60;
+  const start = clock(tracker.startDate, timeToMinute(tracker.startTime));
+  const nowClock = clock(now.day, now.minute);
+  const total = doseCount(tracker);
+  const first = Math.max(0, Math.ceil((nowClock - DUE_WINDOW_MINUTES + 1 - start) / step));
+  const last = Math.min(Math.floor((nowClock - start) / step), total === null ? Infinity : total - 1);
+  const doses: Dose[] = [];
+  for (let number = first; number <= last; number += 1) {
+    const dose = doseFor(tracker, number, now);
+    if (dose.status === 'due') doses.push(dose);
+  }
+  return doses;
+}
+
+/** "Hoy 08:00", "Ayer 22:00", "Mañana 06:00" (o solo la hora si `withToday` es false y es hoy). */
+export function doseLabel(dose: Pick<Dose, 'day' | 'time'>, today: string, withToday = true): string {
+  if (dose.day === today) return withToday ? `Hoy ${dose.time}` : dose.time;
+  if (dose.day === addDays(today, -1)) return `Ayer ${dose.time}`;
+  if (dose.day === addDays(today, 1)) return `Mañana ${dose.time}`;
+  const [, month, day] = dose.day.split('-');
+  return `${Number(day)}/${Number(month)} ${dose.time}`;
+}
+
+/**
+ * Primera toma propuesta al crear un medicamento: la próxima hora en punto de hoy, o las 08:00 de
+ * mañana si ya no queda (a las 23:xx la de las 23:00 ya pasó).
+ */
+export function proposedFirstDose(now: { day: string; minute: number }): { startDate: string; startTime: string } {
+  const nextHour = Math.floor(now.minute / 60) + 1;
+  if (nextHour > 23) return { startDate: addDays(now.day, 1), startTime: '08:00' };
+  return { startDate: now.day, startTime: `${String(nextHour).padStart(2, '0')}:00` };
+}
+
+/**
+ * Al mover "Desde", el término se corre para mantener la duración elegida ("Por 7 días").
+ * Sin término (o con fechas inválidas) no cambia nada.
+ */
+export function shiftEndDate(oldStart: string, endDate: string, newStart: string): string {
+  if (!endDate || !oldStart || !newStart || endDate < oldStart) return endDate;
+  return addDays(newStart, daysBetween(oldStart, endDate));
 }
 
 export type MedicationPhase = 'notStarted' | 'active' | 'finished';

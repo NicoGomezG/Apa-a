@@ -175,6 +175,31 @@ describe('deudas', () => {
     expect(after).toMatchObject({ contactId: null, personName: 'Pedro Soto' });
   });
 
+  it('editar una deuda con contacto no exige escribir el nombre', async () => {
+    const contact = (await app.inject({
+      method: 'POST',
+      url: '/api/people/contacts',
+      headers: bearer(ALICE),
+      payload: { name: 'Pedro Soto' },
+    })).json();
+    const { id } = (await lend(ALICE, { contactId: contact.id, personName: null })).json();
+
+    // Lo que manda el formulario al editar: el contacto y personName null.
+    const edited = await call(ALICE, 'PATCH', `/${id}`, { contactId: contact.id, personName: null, amount: '50000' });
+    expect(edited.statusCode).toBe(200);
+    expect(edited.json()).toMatchObject({ contactId: contact.id, personName: 'Pedro Soto', amount: '50000' });
+
+    // Solo el nombre en null: usa el del contacto que ya tenía.
+    const onlyName = await call(ALICE, 'PATCH', `/${id}`, { personName: null });
+    expect(onlyName.statusCode).toBe(200);
+    expect(onlyName.json()).toMatchObject({ personName: 'Pedro Soto' });
+
+    // Sin contacto, el nombre sigue siendo obligatorio.
+    expect((await call(ALICE, 'PATCH', `/${id}`, { contactId: null, personName: null })).statusCode).toBe(400);
+    const plain = (await lend(ALICE)).json();
+    expect((await call(ALICE, 'PATCH', `/${plain.id}`, { personName: null })).statusCode).toBe(400);
+  });
+
   it('B no ve, edita, abona ni borra las deudas de A', async () => {
     const { id } = (await lend(ALICE)).json();
     expect((await call(BOB, 'GET', '')).json()).toEqual([]);

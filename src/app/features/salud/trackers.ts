@@ -1,4 +1,5 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { formatDay } from '../../core/format/format';
 import { apiErrorMessage } from '../../core/http-errors';
@@ -9,6 +10,7 @@ import { HealthService } from './salud.service';
 import {
   addDays,
   type Dose,
+  doseLabel,
   dosesOn,
   DURATION_OPTIONS,
   everyDaysLabel,
@@ -19,14 +21,18 @@ import {
   localNow,
   medicationPhase,
   nextDose,
+  pendingDoses,
+  proposedFirstDose,
   REPLACEMENT_PRESETS,
   replacementIcon,
   replacementView,
+  shiftEndDate,
   type TrackerKind,
   treatmentDay,
 } from './trackers.models';
 
-type Status = { kind: 'success' | 'error'; message: string } | null;
+/** Con `trackerId`, el mensaje se muestra junto a esa tarjeta (no arriba, fuera de la vista). */
+type Status = { kind: 'success' | 'error'; message: string; trackerId?: string } | null;
 
 interface Draft {
   kind: TrackerKind;
@@ -43,7 +49,7 @@ interface Draft {
 /** Salud → Remedios y recambios: medicamentos cada N horas y recambios (lentes…) cada N días. */
 @Component({
   selector: 'app-salud-trackers',
-  imports: [FormsModule, EmptyState],
+  imports: [FormsModule, NgTemplateOutlet, EmptyState],
   templateUrl: './trackers.html',
   styleUrl: './trackers.scss',
 })
@@ -59,6 +65,7 @@ export class SaludTrackers {
   protected readonly everyDaysLabel = everyDaysLabel;
   protected readonly everyHoursLabel = everyHoursLabel;
   protected readonly icon = replacementIcon;
+  protected readonly doseLabel = doseLabel;
 
   /** Día y minuto de reloj en la zona de la persona; se actualiza cada minuto. */
   protected readonly now = signal(localNow(this.profile.timezone()));
@@ -82,17 +89,26 @@ export class SaludTrackers {
     const now = this.now();
     return this.trackers()
       .filter((item) => item.kind === 'medication')
-      .map((tracker) => ({
-        tracker,
-        phase: medicationPhase(tracker, now.day),
-        doses: dosesOn(tracker, now.day, now),
-        next: nextDose(tracker, now),
-        day: treatmentDay(tracker, now.day),
-      }));
+      .map((tracker) => {
+        // Las tomas sin marcar de ayer (últimas 24 h) van primero, para que no desaparezcan a medianoche.
+        const earlier = pendingDoses(tracker, now).filter((dose) => dose.day !== now.day);
+        return {
+          tracker,
+          phase: medicationPhase(tracker, now.day),
+          doses: [...earlier, ...dosesOn(tracker, now.day, now)],
+          next: nextDose(tracker, now),
+          day: treatmentDay(tracker, now.day),
+        };
+      });
   });
-  protected readonly activeMedications = computed(() => this.medications().filter((item) => item.phase !== 'finished'));
-  protected readonly finishedMedications = computed(() => this.medications().filter((item) => item.phase === 'finished'));
-  /** Tomas de hoy que ya pasaron y no se marcan. */
+  /** En curso, o terminados con una toma por marcar de las últimas 24 h. */
+  protected readonly activeMedications = computed(() =>
+    this.medications().filter((item) => item.phase !== 'finished' || item.doses.some((dose) => dose.status === 'due')),
+  );
+  protected readonly finishedMedications = computed(() =>
+    this.medications().filter((item) => item.phase === 'finished' && !item.doses.some((dose) => dose.status === 'due')),
+  );
+  /** Tomas de las últimas 24 h que ya pasaron y no se marcan. */
   protected readonly dueCount = computed(() =>
     this.activeMedications().reduce((sum, item) => sum + item.doses.filter((dose) => dose.status === 'due').length, 0),
   );
@@ -121,17 +137,16 @@ export class SaludTrackers {
   }
 
   private emptyDraft(kind: TrackerKind): Draft {
-    const minute = this.now().minute;
-    // Medicamento: la próxima hora en punto como primera toma.
-    const nextHour = Math.min(23, Math.floor(minute / 60) + 1);
+    // Medicamento: la próxima hora en punto como primera toma (o mañana a las 08:00 si es tarde).
+    const first = kind === 'medication' ? proposedFirstDose(this.now()) : { startDate: this.today(), startTime: '08:00' };
     return {
       kind,
       name: '',
       everyDays: kind === 'replacement' ? 30 : null,
       everyHours: kind === 'medication' ? 8 : null,
-      startTime: `${String(nextHour).padStart(2, '0')}:00`,
-      startDate: this.today(),
-      endDate: kind === 'medication' ? addDays(this.today(), 6) : '',
+      startTime: first.startTime,
+      startDate: first.startDate,
+      endDate: kind === 'medication' ? addDays(first.startDate, 6) : '',
       notes: '',
     };
   }
@@ -171,6 +186,41 @@ export class SaludTrackers {
   protected usePreset(preset: { name: string; days: number }): void {
     this.draft.name = preset.name;
     this.draft.everyDays = preset.days;
+  }
+
+  /** Cambiar "Desde" de un medicamento corre el término para mantener la duración elegida. */
+  protected changeStart(day: string): void {
+    if (this.draft.kind === 'medication') this.draft.endDate = shiftEndDate(this.draft.startDate, this.draft.endDate, day);
+    this.draft.startDate = day;
+  }
+
+  /** Recambio en edición: su último cambio marcado después de "Desde", si lo hay. */
+  protected editingLastChange(): string | null {
+    const tracker = this.trackers().find((item) => item.id === this.editingId());
+    if (!tracker || tracker.kind !== 'replacement') return null;
+    const last = replacementView(tracker, this.today()).lastChange?.day ?? null;
+    return last && this.draft.startDate && last > this.draft.startDate ? last : null;
+  }
+
+  /** Vista previa del próximo cambio de un recambio, con lo que hay en el formulario. */
+  protected previewNextChange(): string | null {
+    const everyDays = Number(this.draft.everyDays);
+    if (!this.draft.startDate || !Number.isInteger(everyDays) || everyDays < 1) return null;
+    const current = this.trackers().find((item) => item.id === this.editingId());
+    const base: HealthTracker = current ?? {
+      id: '',
+      kind: 'replacement',
+      name: '',
+      everyDays,
+      everyHours: null,
+      startTime: null,
+      startDate: this.draft.startDate,
+      endDate: null,
+      notes: null,
+      createdAt: '',
+      events: [],
+    };
+    return replacementView({ ...base, everyDays, startDate: this.draft.startDate }, this.today()).nextChange;
   }
 
   /** "Por 7 días": el término queda en el día 7 contando el de inicio. */
@@ -266,7 +316,7 @@ export class SaludTrackers {
     await this.run(async () => {
       this.replace(await this.health.markChanged(tracker.id, day));
       this.pickingDay.set(null);
-    }, day === this.today() ? 'Listo, anotamos el cambio de hoy.' : `Anotamos el cambio del ${formatDay(day)}.`);
+    }, day === this.today() ? 'Listo, anotamos el cambio de hoy.' : `Anotamos el cambio del ${formatDay(day)}.`, tracker.id);
   }
 
   protected openPicker(tracker: HealthTracker): void {
@@ -275,11 +325,11 @@ export class SaludTrackers {
   }
 
   protected async markDose(tracker: HealthTracker, dose: Dose, status: 'taken' | 'skipped'): Promise<void> {
-    await this.run(async () => this.replace(await this.health.markDose(tracker.id, dose.number, status)), null);
+    await this.run(async () => this.replace(await this.health.markDose(tracker.id, dose.number, status)), null, tracker.id);
   }
 
   protected async undo(tracker: HealthTracker, eventId: string): Promise<void> {
-    await this.run(async () => this.replace(await this.health.undoEvent(tracker.id, eventId)), null);
+    await this.run(async () => this.replace(await this.health.undoEvent(tracker.id, eventId)), null, tracker.id);
   }
 
   protected async remove(tracker: HealthTracker): Promise<void> {
@@ -287,21 +337,22 @@ export class SaludTrackers {
       await this.health.deleteTracker(tracker.id);
       this.trackers.update((list) => list.filter((item) => item.id !== tracker.id));
       this.confirmDelete.set(null);
-    }, `Borramos ${tracker.name}.`);
+    }, `Borramos ${tracker.name}.`, tracker.id, true);
   }
 
   private replace(updated: HealthTracker): void {
     this.trackers.update((list) => list.map((item) => (item.id === updated.id ? updated : item)));
   }
 
-  private async run(action: () => Promise<void>, success: string | null): Promise<void> {
+  /** Los mensajes van junto a la tarjeta de `trackerId` (el de éxito arriba si la tarjeta desaparece). */
+  private async run(action: () => Promise<void>, success: string | null, trackerId: string, successAtTop = false): Promise<void> {
     this.busy.set(true);
     this.status.set(null);
     try {
       await action();
-      if (success) this.status.set({ kind: 'success', message: success });
+      if (success) this.status.set({ kind: 'success', message: success, ...(successAtTop ? {} : { trackerId }) });
     } catch (error) {
-      this.status.set({ kind: 'error', message: apiErrorMessage(error) });
+      this.status.set({ kind: 'error', message: apiErrorMessage(error), trackerId });
     } finally {
       this.busy.set(false);
     }

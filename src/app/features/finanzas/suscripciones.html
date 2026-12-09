@@ -1,7 +1,7 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
     @if (monthlyTotals().length > 0) {
-      <span class="text-secondary">Al mes:</span>
+      <span class="text-secondary">Al mes (las anuales divididas en 12):</span>
       @for (total of monthlyTotals(); track total.currency; let last = $last) {
         <strong class="fs-5">{{ total.amount | money: total.currency }}</strong>@if (!last) { <span> + </span> }
       }
@@ -21,7 +21,7 @@
 }
 
 @if (formOpen()) {
-  <section class="apana-card mb-3" aria-labelledby="form-suscripcion">
+  <section class="apana-card mb-3" id="form-suscripcion-card" aria-labelledby="form-suscripcion">
     <h2 id="form-suscripcion" class="apana-section-title">
       <i class="fa-solid fa-pen" aria-hidden="true"></i>{{ editingId() ? 'Editar suscripción' : 'Nueva suscripción' }}
     </h2>
@@ -33,6 +33,9 @@
       <div class="col-7 col-md-3">
         <label class="form-label" for="subAmount">Monto</label>
         <input id="subAmount" name="amount" class="form-control" inputmode="decimal" placeholder="6.990" [(ngModel)]="draft.amount" required />
+        @if (hasDecimals(draft.currency)) {
+          <div class="form-text">{{ decimalsHint }}</div>
+        }
       </div>
       <div class="col-5 col-md-3">
         <label class="form-label" for="subCurrency">Moneda</label>
@@ -52,7 +55,7 @@
       <div class="col-6 col-md-3">
         <label class="form-label" for="subStart">Fecha de cobro</label>
         <input id="subStart" name="startDate" type="date" class="form-control" [(ngModel)]="draft.startDate" required />
-        <div class="form-text">Cualquier cobro: de ahí sale el día de cada mes.</div>
+        <div class="form-text">Fecha del último cobro (o del primero). Mensual: se repite ese día cada mes; anual: cada año.</div>
       </div>
       <div class="col-12 col-md-3">
         <label class="form-label" for="subAccount">Se paga con</label>
@@ -167,9 +170,9 @@
           <div class="fw-semibold text-nowrap">{{ sub.amount | money: sub.currency }}</div>
           <div class="d-flex flex-wrap gap-2">
             <button type="button" class="btn btn-sm btn-outline-primary" (click)="openEdit(sub)">Editar</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" (click)="toggle(sub)">{{ sub.active ? 'Pausar' : 'Activar' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" (click)="toggle(sub)" [disabled]="saving()">{{ sub.active ? 'Pausar' : 'Activar' }}</button>
             @if (confirmDeleteId() === sub.id) {
-              <button type="button" class="btn btn-sm btn-danger" (click)="remove(sub)">Sí, eliminar</button>
+              <button type="button" class="btn btn-sm btn-danger" (click)="remove(sub)" [disabled]="saving()">Sí, eliminar</button>
               <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmDeleteId.set(null)">No</button>
             } @else {
               <button type="button" class="btn btn-sm btn-outline-danger" (click)="confirmDeleteId.set(sub.id)" aria-label="Eliminar suscripción">

@@ -1,7 +1,7 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-  <p class="text-secondary mb-0">Tus cuentas bancarias, tarjetas y efectivo.</p>
+  <p class="text-secondary mb-0">Tus bancos, tarjetas y efectivo.</p>
   <button type="button" class="btn btn-sm btn-primary" (click)="openNew()">
-    <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Nueva cuenta
+    <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Agregar banco o tarjeta
   </button>
 </div>
 
@@ -12,9 +12,9 @@
 }
 
 @if (formOpen()) {
-  <section class="apana-card mb-3" aria-labelledby="form-cuenta">
+  <section class="apana-card mb-3" id="form-cuenta-card" aria-labelledby="form-cuenta">
     <h2 id="form-cuenta" class="apana-section-title">
-      <i class="fa-solid fa-pen" aria-hidden="true"></i>{{ editingId() ? 'Editar cuenta' : 'Nueva cuenta' }}
+      <i class="fa-solid fa-pen" aria-hidden="true"></i>{{ editingId() ? 'Editar banco o tarjeta' : 'Agregar banco o tarjeta' }}
     </h2>
     @if (!editingId() && presets().length > 0) {
       <div class="mb-3">
@@ -68,7 +68,10 @@
       @if (draft.kind === 'credit_card') {
         <div class="col-12 col-md-4">
           <label class="form-label" for="accLimit">Cupo total</label>
-          <input id="accLimit" name="creditLimit" class="form-control" inputmode="numeric" placeholder="780.000" [(ngModel)]="draft.creditLimit" />
+          <input id="accLimit" name="creditLimit" class="form-control" [attr.inputmode]="hasDecimals(draft.currency) ? 'decimal' : 'numeric'" placeholder="780.000" [(ngModel)]="draft.creditLimit" />
+          @if (hasDecimals(draft.currency)) {
+            <div class="form-text">{{ decimalsHint }}</div>
+          }
         </div>
         <div class="col-6 col-md-4">
           <label class="form-label" for="accBilling">Día de cierre</label>
@@ -104,7 +107,7 @@
   <p class="text-secondary" role="status">Cargando…</p>
 } @else if (accounts().length === 0) {
   <section class="apana-card">
-    <app-empty-state icon="fa-face-smile" title="Aún no tienes cuentas" description="Créalas a mano o se crean solas al importar una cartola.">
+    <app-empty-state icon="fa-face-smile" title="Aún no tienes bancos ni tarjetas" description="Agrégalos a mano o se crean solos al importar una cartola.">
       <a class="btn btn-sm btn-primary mt-3" routerLink="../importar">Importar cartola</a>
     </app-empty-state>
   </section>
@@ -139,7 +142,7 @@
           <button type="button" class="btn btn-sm btn-outline-primary" (click)="openEdit(account)">Editar</button>
           @if (confirmDeleteId() === account.id) {
             <span class="small w-100">Se borrarán también sus movimientos, cuotas y estados de cuenta.</span>
-            <button type="button" class="btn btn-sm btn-danger" (click)="remove(account)">Sí, eliminar</button>
+            <button type="button" class="btn btn-sm btn-danger" (click)="remove(account)" [disabled]="saving()">Sí, eliminar</button>
             <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmDeleteId.set(null)">No</button>
           } @else {
             <button type="button" class="btn btn-sm btn-outline-danger" (click)="confirmDeleteId.set(account.id)">Eliminar</button>

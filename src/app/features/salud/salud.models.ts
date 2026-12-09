@@ -99,3 +99,20 @@ export function pendingControls(visits: HealthVisit[]): (HealthVisit & { nextDat
     .filter((visit): visit is HealthVisit & { nextDate: string } => visit.nextDate !== null && !visit.nextDone)
     .sort((a, b) => a.nextDate.localeCompare(b.nextDate));
 }
+
+/**
+ * Al editar: quita "repetir en" y la fecha del control si no cambiaron respecto de la consulta guardada,
+ * para que corregir el día o las notas no reabra (ni recalcule a mano) un control ya cumplido.
+ */
+export function editVisitPayload(visit: HealthVisit, payload: HealthVisitPayload): Partial<HealthVisitPayload> {
+  const sameRepeat = payload.repeatMonths === visit.repeatMonths;
+  const sameNext = payload.nextDate === undefined || payload.nextDate === visit.nextDate;
+  if (!sameRepeat || !sameNext) return payload;
+  const { repeatMonths: _repeat, nextDate: _next, ...rest } = payload;
+  return rest;
+}
+
+/** Filtro del historial: si la especialidad elegida ya no está, vuelve a "todas". */
+export function effectiveFilter(filter: string, used: string[]): string {
+  return filter && used.includes(filter) ? filter : '';
+}

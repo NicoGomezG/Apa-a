@@ -56,7 +56,12 @@ const updateBody = z
 /** Salud: consultas con especialistas y próximos controles; recambios y medicamentos en `health.trackers.routes.ts`. */
 export const healthRoutes: FastifyPluginAsyncZod<HealthRoutesDeps> = async (app, deps) => {
   app.addHook('onRequest', app.authenticate);
-  await app.register(healthTrackersRoutes, { healthTrackers: deps.healthTrackers, audit: deps.audit });
+  await app.register(healthTrackersRoutes, {
+    healthTrackers: deps.healthTrackers,
+    profiles: deps.profiles,
+    audit: deps.audit,
+    ...(deps.now ? { now: deps.now } : {}),
+  });
 
   // Solo acción e id: nunca especialidad, profesional, notas ni fechas (son datos médicos).
   const audit = (userId: string, action: 'health.visit.created' | 'health.visit.deleted', id: string) =>
@@ -81,7 +86,7 @@ export const healthRoutes: FastifyPluginAsyncZod<HealthRoutesDeps> = async (app,
     if (completesVisitId && !previous) throw notFound('No encontramos esa consulta');
 
     const months = body.repeatMonths ?? null;
-    const visit = await deps.health.createVisit(user.id, {
+    const data: HealthVisitInput = {
       specialty: body.specialty,
       professional: body.professional ?? null,
       place: body.place ?? null,
@@ -90,8 +95,12 @@ export const healthRoutes: FastifyPluginAsyncZod<HealthRoutesDeps> = async (app,
       nextDate: resolveNext(body.visitDate, months, body.nextDate),
       nextDone: false,
       notes: body.notes ?? null,
-    });
-    if (previous) await deps.health.updateVisit(user.id, previous.id, { nextDone: true });
+    };
+    // "Ya fui": crear la consulta y cerrar el control anterior van juntos (o ninguno).
+    const visit = previous
+      ? await deps.health.createVisitCompleting(user.id, data, previous.id)
+      : await deps.health.createVisit(user.id, data);
+    if (!visit) throw notFound('No encontramos esa consulta');
     await audit(user.id, 'health.visit.created', visit.id);
     return reply.status(201).send(visit);
   });
@@ -118,8 +127,15 @@ export const healthRoutes: FastifyPluginAsyncZod<HealthRoutesDeps> = async (app,
     } else if (current.nextDate && current.nextDate < visitDate) {
       throw badRequest('El próximo control no puede ser antes de la consulta');
     }
-    // Un control nuevo vuelve a quedar pendiente.
-    if (changes.nextDate !== undefined && changes.nextDate !== current.nextDate && body.nextDone === undefined) {
+    // Un control nuevo vuelve a quedar pendiente, pero solo si se tocó el control (fecha o "repetir en"):
+    // mover la fecha de una consulta cuyo control ya se cumplió no lo reabre.
+    const controlEdited = body.nextDate !== undefined || body.repeatMonths !== undefined;
+    if (
+      changes.nextDate !== undefined &&
+      changes.nextDate !== current.nextDate &&
+      body.nextDone === undefined &&
+      (controlEdited || !current.nextDone)
+    ) {
       changes.nextDone = false;
     }
 

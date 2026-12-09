@@ -15,6 +15,8 @@ import { PeopleService } from './people.service';
 
 /** Días del mes contando el 29 de febrero (vale para cumpleaños sin año). */
 const maxDay = (month: number | null) => (month ? new Date(Date.UTC(2000, month, 0)).getUTCDate() : 31);
+/** Días posibles según cuántos tiene el mes (29, 30 o 31): listas fijas, no se rearman en cada ciclo de la vista. */
+const DAY_OPTIONS = new Map([29, 30, 31].map((days) => [days, Array.from({ length: days }, (_, index) => index + 1)]));
 
 interface Draft {
   name: string;
@@ -91,6 +93,7 @@ export class PersonasContactos {
   protected readonly editingId = signal<string | null>(null);
   protected readonly confirmDeleteId = signal<string | null>(null);
   protected readonly saving = signal(false);
+  protected readonly removing = signal(false);
   protected readonly search = signal('');
   protected draft: Draft = emptyDraft();
 
@@ -134,7 +137,7 @@ export class PersonasContactos {
   }
 
   protected dayOptions(): number[] {
-    return Array.from({ length: maxDay(this.draft.birthMonth) }, (_, index) => index + 1);
+    return DAY_OPTIONS.get(maxDay(this.draft.birthMonth))!;
   }
 
   protected birthdayText(contact: Contact): string {
@@ -224,12 +227,16 @@ export class PersonasContactos {
   }
 
   protected async remove(contact: Contact): Promise<void> {
+    if (this.removing()) return;
+    this.removing.set(true);
     try {
       await this.people.deleteContact(contact.id);
       this.contacts.update((list) => list.filter((item) => item.id !== contact.id));
       this.confirmDeleteId.set(null);
     } catch (error) {
       this.status.set({ kind: 'error', message: apiErrorMessage(error) });
+    } finally {
+      this.removing.set(false);
     }
   }
 }

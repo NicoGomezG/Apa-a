@@ -1,11 +1,12 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { NgbDropdownModule } from '@ng-bootstrap/ng-bootstrap';
-import { filter } from 'rxjs';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { filter, map } from 'rxjs';
 import { AuthService } from '../core/auth/auth.service';
 import { ProfileService } from '../core/profile/profile.service';
 import { apiErrorMessage } from '../core/http-errors';
-import { NAV_ITEMS, SETTINGS_ITEM } from './navigation';
+import { NAV_ITEMS, SETTINGS_ITEM, urlInSection } from './navigation';
 import { ChatService } from '../features/personas/chat.service';
 
 @Component({
@@ -13,6 +14,7 @@ import { ChatService } from '../features/personas/chat.service';
   imports: [RouterOutlet, RouterLink, RouterLinkActive, NgbDropdownModule],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',
+  host: { '(document:keydown.escape)': 'moreOpen.set(false)' },
 })
 export class Shell {
   private readonly auth = inject(AuthService);
@@ -26,6 +28,15 @@ export class Shell {
 
   protected readonly chat = inject(ChatService);
   protected readonly moreOpen = signal(false);
+  private readonly url = toSignal(
+    this.router.events.pipe(
+      filter((event) => event instanceof NavigationEnd),
+      map((event) => event.urlAfterRedirects),
+    ),
+    { initialValue: this.router.url },
+  );
+  /** "Más" queda marcado si estás en una de sus pantallas (Salud, Ajustes…). */
+  protected readonly moreActive = computed(() => urlInSection(this.url(), this.moreItems.map((item) => item.path)));
   protected readonly loadError = signal<string | null>(null);
   protected readonly displayName = computed(() => this.profile.me()?.displayName ?? this.auth.email() ?? '');
   protected readonly initials = computed(() => {

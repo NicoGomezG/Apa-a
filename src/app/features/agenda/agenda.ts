@@ -84,7 +84,10 @@ export class Agenda {
   protected readonly birthdays = computed(() => birthdaysInMonth(this.contacts(), this.month()));
   protected readonly birthdayList = computed(() => [...this.birthdays().values()].flat());
   protected readonly visits = signal<HealthVisit[]>([]);
-  /** Controles pendientes (por su fecha) y horas agendadas desde hoy, por día. */
+  /**
+   * Controles pendientes (por su fecha) y horas agendadas, por día. Solo días futuros cuentan como
+   * "hora": una consulta de hoy suele ser la que se acaba de anotar ("Ya fui").
+   */
   protected readonly health = computed(() => {
     const byDay = new Map<string, HealthEvent[]>();
     const add = (date: string, event: HealthEvent) => byDay.set(date, [...(byDay.get(date) ?? []), event]);
@@ -92,7 +95,7 @@ export class Agenda {
       if (visit.nextDate && !visit.nextDone) {
         add(visit.nextDate, { key: 'c-' + visit.id, kind: 'control', label: 'Control de ' + visit.specialty });
       }
-      if (visit.visitDate >= this.today()) {
+      if (visit.visitDate > this.today()) {
         add(visit.visitDate, { key: 'a-' + visit.id, kind: 'appointment', label: 'Hora: ' + visit.specialty });
       }
     }
@@ -185,16 +188,19 @@ export class Agenda {
   private async load(month: string): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
+    // Si cambió el mes mientras esperábamos, esta respuesta (o su error) ya no corresponde.
+    const stale = () => month !== this.month();
     try {
       const calendar = await this.finance.calendar(month);
-      if (calendar.month !== this.month()) return; // llegó tarde una respuesta de otro mes
+      if (stale() || calendar.month !== month) return;
       this.today.set(calendar.today);
       this.payments.set(calendar.payments);
     } catch (error) {
+      if (stale()) return;
       this.payments.set([]);
       this.error.set(apiErrorMessage(error, 'No pudimos cargar tus pagos. Los feriados sí se muestran.'));
     } finally {
-      this.loading.set(false);
+      if (!stale()) this.loading.set(false);
     }
   }
 

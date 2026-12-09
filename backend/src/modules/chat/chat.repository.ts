@@ -60,6 +60,12 @@ export interface ChatRepository {
   friendThreadKeys(userId: string): Promise<string[]>;
   /** Último mensaje y no leídos de cada conversación que tenga mensajes. */
   summaries(userId: string, keys: string[]): Promise<Map<string, ThreadSummary>>;
+  /**
+   * Total de no leídos de la persona (lo mismo que sumar `unread` de todas sus conversaciones):
+   * mensajes de otros en conversaciones de amigos donde participa (incluye ex amigos) y en grupos
+   * a los que tiene acceso, posteriores a su última lectura.
+   */
+  unreadCount(userId: string): Promise<number>;
   /** Mensajes en orden cronológico. */
   listMessages(threadKey: string, query: MessageQuery): Promise<ChatMessageRecord[]>;
   createMessage(data: { threadKey: string; groupId: string | null; authorId: string; body: string }): Promise<ChatMessageRecord>;
@@ -136,6 +142,24 @@ export function createPrismaChatRepository(prisma: PrismaClient): ChatRepository
           { lastBody: row.body, lastAt: row.created_at, lastAuthorId: row.author_id, unread: Number(row.unread) },
         ]),
       );
+    },
+
+    async unreadCount(userId) {
+      const [row] = await prisma.$queryRaw<{ unread: bigint }[]>`
+        SELECT count(*) AS unread
+        FROM "app"."chat_messages" m
+        LEFT JOIN "app"."chat_reads" r ON r.user_id = ${userId}::uuid AND r.thread_key = m.thread_key
+        WHERE m.author_id <> ${userId}::uuid
+          AND m.created_at > COALESCE(r.last_read_at, '-infinity'::timestamptz)
+          AND (
+            (m.group_id IS NULL AND (m.thread_key LIKE 'friend:' || ${userId} || ':%' OR m.thread_key LIKE 'friend:%:' || ${userId}))
+            OR m.group_id IN (
+              SELECT g.id FROM "app"."split_groups" g
+              WHERE g.user_id = ${userId}::uuid
+                OR EXISTS (SELECT 1 FROM "app"."split_participants" p WHERE p.group_id = g.id AND p.linked_user_id = ${userId}::uuid)
+            )
+          )`;
+      return Number(row?.unread ?? 0);
     },
 
     async listMessages(threadKey, { after, before, limit }) {

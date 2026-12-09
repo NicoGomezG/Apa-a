@@ -34,6 +34,13 @@ describe('autenticación', () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it('si no se puede verificar el token (JWKS caído), responde 503 y no 401', async () => {
+    fakes.setVerifyFailure(new Error('fetch failed'));
+    const res = await app.inject({ method: 'GET', url: '/api/me', headers: bearer(ALICE) });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().code).toBe('AUTH_UNAVAILABLE');
+  });
+
   it('rechaza un esquema distinto de Bearer', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: `Basic token-${ALICE.id}` } });
     expect(res.statusCode).toBe(401);
@@ -158,6 +165,25 @@ describe('cuenta', () => {
     expect(fakes.profiles.has(BOB.id)).toBe(true);
     expect(fakes.deletedAuthUsers).toEqual([ALICE.id]);
     expect(fakes.auditLog.some((entry) => entry.action === 'account.deleted' && entry.userId === ALICE.id)).toBe(true);
+  });
+
+  it('sin SUPABASE_SECRET_KEY no borra nada y responde 503', async () => {
+    await app.inject({ method: 'GET', url: '/api/me', headers: bearer(ALICE) });
+    fakes.setAuthAdminConfigured(false);
+    const res = await app.inject({
+      method: 'DELETE',
+      url: '/api/me',
+      headers: bearer(ALICE),
+      payload: { confirmation: DELETE_CONFIRMATION },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({
+      code: 'ACCOUNT_DELETE_UNAVAILABLE',
+      message: 'Por ahora no podemos eliminar cuentas. Intenta más tarde.',
+    });
+    expect(fakes.profiles.has(ALICE.id)).toBe(true);
+    expect(fakes.deletedAuthUsers).toHaveLength(0);
+    expect(fakes.auditLog.some((entry) => entry.action === 'account.deleted')).toBe(false);
   });
 
   it('si Supabase Auth falla, informa el error y se puede reintentar', async () => {

@@ -179,7 +179,7 @@
             <div class="d-flex flex-wrap gap-2">
               <button type="button" class="btn btn-sm btn-outline-primary" (click)="openEdit(contact)">Editar</button>
               @if (confirmDeleteId() === contact.id) {
-                <button type="button" class="btn btn-sm btn-danger" (click)="remove(contact)">Sí, eliminar</button>
+                <button type="button" class="btn btn-sm btn-danger" (click)="remove(contact)" [disabled]="removing()">{{ removing() ? 'Eliminando…' : 'Sí, eliminar' }}</button>
                 <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmDeleteId.set(null)">No</button>
               } @else {
                 <button type="button" class="btn btn-sm btn-outline-danger" (click)="confirmDeleteId.set(contact.id)" [attr.aria-label]="'Eliminar a ' + contact.name">

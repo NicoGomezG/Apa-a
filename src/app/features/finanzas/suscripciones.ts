@@ -6,6 +6,9 @@ import { apiErrorMessage } from '../../core/http-errors';
 import { ProfileService } from '../../core/profile/profile.service';
 import { EmptyState } from '../../shared/ui/empty-state';
 import {
+  amountError,
+  DECIMALS_HINT,
+  hasDecimals,
   CATEGORIES,
   categoryLabel,
   ACCOUNT_KIND_LABELS,
@@ -42,9 +45,12 @@ export function nextCharge(startDate: string, frequency: Frequency, today: strin
   if (startDate >= today) return startDate;
   const day = Number(startDate.slice(8, 10));
   const step = frequency === 'yearly' ? 12 : 1;
-  let month = startDate.slice(0, 7);
-  for (let i = 0; i < 1200; i += 1) {
-    month = addMonthsTo(month, step);
+  const startMonth = startDate.slice(0, 7);
+  // Parte del último cobro que cae en el mes de hoy o antes: los anteriores ya pasaron.
+  const toIndex = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
+  const first = Math.max(1, Math.floor((toIndex(today.slice(0, 7)) - toIndex(startMonth)) / step));
+  for (let n = first; n < first + 3; n += 1) {
+    const month = addMonthsTo(startMonth, n * step);
     const [y, m] = month.split('-').map(Number) as [number, number];
     const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const candidate = `${month}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
@@ -73,6 +79,8 @@ export class FinanzasSuscripciones {
   protected readonly formatDay = formatDay;
   protected readonly kindLabels = ACCOUNT_KIND_LABELS;
   protected readonly presetPrefix = PRESET_PREFIX;
+  protected readonly decimalsHint = DECIMALS_HINT;
+  protected readonly hasDecimals = hasDecimals;
 
   protected readonly subscriptions = signal<Subscription[]>([]);
   protected readonly accounts = signal<Account[]>([]);
@@ -147,6 +155,7 @@ export class FinanzasSuscripciones {
     this.draft = this.emptyDraft();
     this.editingId.set(null);
     this.formOpen.set(true);
+    this.scrollToForm();
   }
 
   protected openEdit(sub: Subscription): void {
@@ -164,11 +173,21 @@ export class FinanzasSuscripciones {
     };
     this.editingId.set(sub.id);
     this.formOpen.set(true);
+    this.scrollToForm();
+  }
+
+  /** En celular el formulario queda arriba, fuera de la vista: lo trae. */
+  private scrollToForm(): void {
+    setTimeout(() => document.getElementById('form-suscripcion-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
   protected async save(): Promise<void> {
     const draft = this.draft;
     const amount = parseMoneyInput(draft.amount, draft.currency);
+    if (draft.amount.trim() && (amount === null || amount <= 0n)) {
+      this.status.set({ kind: 'error', message: amountError(draft.currency, 'Revisa el monto.') });
+      return;
+    }
     if (!draft.name.trim() || amount === null || amount <= 0n || !draft.startDate) {
       this.status.set({ kind: 'error', message: 'Completa nombre, monto y fecha de cobro.' });
       return;
@@ -223,21 +242,29 @@ export class FinanzasSuscripciones {
   }
 
   protected async toggle(sub: Subscription): Promise<void> {
+    if (this.saving()) return;
+    this.saving.set(true);
     try {
       const updated = await this.finance.updateSubscription(sub.id, { active: !sub.active });
       this.subscriptions.update((list) => list.map((item) => (item.id === sub.id ? updated : item)));
     } catch (error) {
       this.status.set({ kind: 'error', message: apiErrorMessage(error) });
+    } finally {
+      this.saving.set(false);
     }
   }
 
   protected async remove(sub: Subscription): Promise<void> {
+    if (this.saving()) return;
+    this.saving.set(true);
     try {
       await this.finance.deleteSubscription(sub.id);
       this.subscriptions.update((list) => list.filter((item) => item.id !== sub.id));
       this.confirmDeleteId.set(null);
     } catch (error) {
       this.status.set({ kind: 'error', message: apiErrorMessage(error) });
+    } finally {
+      this.saving.set(false);
     }
   }
 }

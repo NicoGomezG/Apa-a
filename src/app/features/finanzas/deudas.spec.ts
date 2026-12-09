@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { daysBetween, daysLabel, daysWithoutPayment, planProgress, resolvePlan, splitInstallments } from './deudas';
+import {
+  daysBetween,
+  daysLabel,
+  daysWithoutPayment,
+  debtUpdateBody,
+  isLateRow,
+  planProgress,
+  resolvePlan,
+  splitInstallments,
+} from './deudas';
 
 describe('deudas', () => {
   it('cuenta los días entre fechas, también entre meses y años', () => {
@@ -56,5 +65,44 @@ describe('deudas', () => {
     // El día del vencimiento todavía no está atrasada.
     expect(planProgress({ schedule }, '2026-11-05')?.overdue).toBe(0);
     expect(planProgress({ schedule: null }, '2026-11-27')).toBeNull();
+  });
+});
+
+describe('editar una deuda', () => {
+  const payload = {
+    direction: 'owed_to_me' as const,
+    contactId: null as string | null,
+    personName: 'Pedro' as string | null,
+    description: null,
+    amount: '45000',
+    currency: 'CLP',
+    date: '2026-10-01',
+    installments: null,
+    firstDueDate: null,
+  };
+
+  it('con contacto no manda personName (el servidor usa el nombre del contacto)', () => {
+    const body = debtUpdateBody({ ...payload, contactId: 'c1', personName: null });
+    expect(body).not.toHaveProperty('personName');
+    expect(body).toMatchObject({ contactId: 'c1', amount: '45000' });
+    expect(body).not.toHaveProperty('direction');
+    expect(body).not.toHaveProperty('currency');
+  });
+
+  it('sin contacto manda el nombre escrito', () => {
+    expect(debtUpdateBody(payload)).toMatchObject({ contactId: null, personName: 'Pedro' });
+  });
+});
+
+describe('días sin pagar en rojo', () => {
+  const plan = { total: 3, paidCount: 1, next: null, overdue: 0 };
+
+  it('sin plan: desde los 30 días', () => {
+    expect(isLateRow({ days: 29, plan: null }, 30)).toBe(false);
+    expect(isLateRow({ days: 30, plan: null }, 30)).toBe(true);
+  });
+
+  it('con plan al día no se marca, aunque pasen muchos días', () => {
+    expect(isLateRow({ days: 90, plan }, 30)).toBe(false);
   });
 });

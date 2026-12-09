@@ -1,9 +1,9 @@
-import { Component, computed, DestroyRef, effect, ElementRef, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { Component, computed, DestroyRef, effect, ElementRef, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DEFAULT_LOCALE } from '../../core/format/format';
 import { apiErrorMessage } from '../../core/http-errors';
 import { ProfileService } from '../../core/profile/profile.service';
-import { type ChatKind, type ChatMessage, ChatService, MAX_MESSAGE_LENGTH } from './chat.service';
+import { type ChatKind, type ChatMessage, ChatService, type ChatThreadPage, MAX_MESSAGE_LENGTH } from './chat.service';
 
 /** Cada cuánto se buscan mensajes nuevos con la conversación abierta. */
 const POLL_MS = 4_000;
@@ -190,6 +190,8 @@ export class ChatThread {
   readonly threadId = input.required<string>();
   /** Nombre a mostrar mientras carga o si la API no lo trae. */
   readonly fallbackTitle = input<string | null>(null);
+  /** Datos de la conversación al abrirla (título y si el grupo es propio), para el encabezado. */
+  readonly opened = output<Pick<ChatThreadPage, 'title' | 'readOnly' | 'owned'>>();
 
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
   private readonly composer = viewChild<ElementRef<HTMLTextAreaElement>>('composer');
@@ -248,6 +250,8 @@ export class ChatThread {
     };
     document.addEventListener('visibilitychange', onVisible);
     this.destroyRef.onDestroy(() => {
+      // Invalida cualquier carga en curso: así open() no arma el intervalo después de destruido.
+      this.generation += 1;
       this.stopPolling();
       document.removeEventListener('visibilitychange', onVisible);
     });
@@ -271,6 +275,7 @@ export class ChatThread {
       this.readOnly.set(page.readOnly);
       this.hasMore.set(page.hasMore);
       this.messages.set(page.messages);
+      this.opened.emit({ title: page.title, readOnly: page.readOnly, owned: page.owned });
       this.nearBottom = true;
       this.scrollToBottom();
       void this.chat.markRead(kind, id).catch(() => undefined);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balancesByContact, clpTotals, personBalances } from './debts.overview';
+import { balancesByContact, clpTotals, personBalances, personChoices } from './debts.overview';
 import type { Debt, DebtsOverview, GroupDebt } from './finance.models';
 
 const debt = (data: Partial<Debt>): Debt =>
@@ -66,5 +66,43 @@ describe('deudas por persona', () => {
     const map = balancesByContact(overview);
     expect([...map.keys()]).toEqual(['c1']);
     expect(map.get('c1')?.net).toBe(11_000n);
+  });
+});
+
+describe('selector de persona al anotar una deuda', () => {
+  const overview: DebtsOverview = {
+    debts: [
+      debt({ contactId: 'c1', personName: 'Camila', pendingClp: '8000' }),
+      debt({ personName: 'Pedro', pendingClp: '20000' }),
+      debt({ personName: 'pedro', pendingClp: '1000' }),
+      debt({ personName: 'Ana', status: 'paid', pendingClp: '0' }),
+      debt({ personName: 'Luis', direction: 'i_owe', pendingClp: '5000' }),
+    ],
+    groups: [group({ personName: 'Vale', contactId: null, pendingClp: '3000' })],
+  };
+  const contacts = [
+    { id: 'c1', name: 'Camila Rojas' },
+    { id: 'c2', name: 'Zoe' },
+    { id: 'c3', name: 'Bruno' },
+  ];
+
+  it('primero quienes ya te deben (de más a menos), sin repetir a la misma persona', () => {
+    const { current, history, contacts: others } = personChoices(overview, contacts, 'owed_to_me');
+    expect(current.map((option) => [option.name, option.pendingClp])).toEqual([
+      ['Pedro', 21000n],
+      ['Camila Rojas', 8000n],
+      ['Vale', 3000n],
+    ]);
+    expect(current[0]!.value).toBe('nombre:pedro');
+    expect(current[1]).toMatchObject({ value: 'c1', contactId: 'c1' });
+    // Saldadas o del otro sentido quedan aparte; los contactos sin deudas, al final.
+    expect(history.map((option) => option.name)).toEqual(['Ana', 'Luis']);
+    expect(others.map((option) => option.name)).toEqual(['Bruno', 'Zoe']);
+  });
+
+  it('en "Debo" cambia quién va primero', () => {
+    const { current, history } = personChoices(overview, contacts, 'i_owe');
+    expect(current.map((option) => option.name)).toEqual(['Luis']);
+    expect(history.map((option) => option.name)).toEqual(['Ana', 'Camila Rojas', 'Pedro', 'Vale']);
   });
 });

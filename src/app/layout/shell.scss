@@ -166,6 +166,28 @@
   }
 }
 
+// Toca fuera del panel "Más" para cerrarlo (queda bajo el panel y la barra inferior).
+.shell-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1015;
+
+  @include media-breakpoint-up(lg) {
+    display: none;
+  }
+}
+
+// Módulos que todavía no existen.
+.nav-soon {
+  margin-left: auto;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid $apana-border;
+  border-radius: $apana-radius-pill;
+  color: $apana-ink-soft;
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
 // Contador de mensajes sin leer (Personas).
 .nav-badge {
   margin-left: auto;

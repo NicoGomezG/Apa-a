@@ -56,6 +56,15 @@ export function createFakeChat(people: ReturnType<typeof createFakePeople>, now:
       }
       return result;
     },
+    async unreadCount(userId) {
+      return live().filter((message) => {
+        if (message.authorId === userId) return false;
+        const visible = message.groupId === null ? friendFromKey(message.threadKey, userId) !== null : hasAccess(userId, message.groupId);
+        if (!visible) return false;
+        const lastRead = reads.get(readKey(userId, message.threadKey))?.lastReadAt;
+        return !lastRead || message.createdAt > lastRead;
+      }).length;
+    },
     async listMessages(threadKey, { after, before, limit }) {
       const thread = live().filter((message) => message.threadKey === threadKey);
       if (after) return thread.filter((message) => message.createdAt >= after).slice(0, limit).map(strip);

@@ -15,9 +15,13 @@
   </a>
 </nav>
 
-@if (view() === 'remedios') {
-  <app-salud-trackers />
-} @else {
+<!-- Remedios queda montado tras la primera visita (oculto en Consultas) para no volver a pedirlo al cambiar de pestaña. -->
+@if (trackersOpened()) {
+  <div [hidden]="view() !== 'remedios'">
+    <app-salud-trackers />
+  </div>
+}
+@if (view() === 'consultas') {
 
 @if (status(); as s) {
   <div class="alert py-2" [class.alert-success]="s.kind === 'success'" [class.alert-danger]="s.kind === 'error'" role="status">
@@ -45,7 +49,11 @@
   <section class="apana-card mb-3" id="form-consulta" aria-labelledby="form-consulta-titulo">
     <h2 id="form-consulta-titulo" class="apana-section-title">
       <i class="fa-solid fa-pen" aria-hidden="true"></i>
-      {{ editingId() ? 'Editar consulta' : completing() ? 'Anotar el control de ' + completing()!.specialty : 'Anotar consulta' }}
+      @if (controlMode()) {
+        Cambiar fecha del control de {{ draft.specialty === other ? draft.customSpecialty : draft.specialty }}
+      } @else {
+        {{ editingId() ? 'Editar consulta' : completing() ? 'Anotar el control de ' + completing()!.specialty : 'Anotar consulta' }}
+      }
     </h2>
     <form class="row g-3" (ngSubmit)="save()">
       <div class="col-12 col-md-6">
@@ -81,7 +89,8 @@
       </div>
 
       <fieldset class="col-12">
-        <legend class="form-label fs-6 mb-1">Repetir en</legend>
+        <legend class="form-label fs-6 mb-0">¿Cuándo es tu próximo control?</legend>
+        <div class="form-text mt-0 mb-2">Te avisamos aquí, en Inicio y en la Agenda.</div>
         <div class="repeat-options" role="radiogroup">
           <input type="radio" class="btn-check" name="repeat" id="repeat-none" value="none" [(ngModel)]="draft.repeat" />
           <label class="btn btn-sm btn-outline-primary" for="repeat-none">Sin repetir</label>
@@ -135,7 +144,7 @@
       <section class="apana-card" aria-labelledby="proximos">
         <h2 id="proximos" class="apana-section-title"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i>Próximos controles</h2>
         @if (controls().length === 0) {
-          <p class="mb-0">No tienes controles pendientes. Al anotar una consulta, elige «Repetir en» para que aparezca aquí.</p>
+          <p class="mb-0">No tienes controles pendientes. Al anotar una consulta, indica cuándo es tu próximo control para que aparezca aquí.</p>
         } @else {
           <ul class="list-unstyled mb-0 d-grid gap-3">
             @for (item of controls(); track item.visit.id) {
@@ -156,13 +165,21 @@
                   </div>
                 </div>
                 <div class="d-flex flex-wrap gap-2 mt-2">
-                  <button type="button" class="btn btn-sm btn-primary" (click)="markDone(item.visit)" [disabled]="busy()">
-                    <i class="fa-solid fa-check me-1" aria-hidden="true"></i>Ya fui
-                  </button>
-                  <button type="button" class="btn btn-sm btn-outline-primary" (click)="edit(item.visit)">Cambiar fecha</button>
-                  <button type="button" class="btn btn-sm btn-link text-danger p-0 ms-auto" (click)="dropControl(item.visit)" [disabled]="busy()">
-                    Quitar control
-                  </button>
+                  @if (confirmDrop() === item.visit.id) {
+                    <span class="small">¿Quitar este control? La consulta queda en tu historial.</span>
+                    <button type="button" class="btn btn-sm btn-danger" (click)="dropControl(item.visit)" [disabled]="busy()">Sí, quitar</button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmDrop.set(null)">No</button>
+                  } @else {
+                    <button type="button" class="btn btn-sm btn-primary" (click)="markDone(item.visit)" [disabled]="busy()"
+                            title="Anotar la consulta de este control" aria-label="Ya fui: anotar la consulta de este control">
+                      <i class="fa-solid fa-check me-1" aria-hidden="true"></i>Ya fui
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" (click)="editControl(item.visit)">Cambiar fecha</button>
+                    <button type="button" class="btn btn-sm btn-link text-danger p-0 ms-auto" (click)="confirmDrop.set(item.visit.id)"
+                            [disabled]="busy()">
+                      Quitar control
+                    </button>
+                  }
                 </div>
               </li>
             }
@@ -178,7 +195,7 @@
           <h2 id="historial" class="apana-section-title mb-0"><i class="fa-solid fa-notes-medical" aria-hidden="true"></i>Consultas</h2>
           @if (usedSpecialties().length > 1) {
             <label class="visually-hidden" for="filtro">Filtrar por especialidad</label>
-            <select id="filtro" class="form-select form-select-sm filter" [ngModel]="filter()" (ngModelChange)="filter.set($event)">
+            <select id="filtro" class="form-select form-select-sm filter" [ngModel]="activeFilter()" (ngModelChange)="filter.set($event)">
               <option value="">Todas las especialidades</option>
               @for (name of usedSpecialties(); track name) {
                 <option [value]="name">{{ name }}</option>

@@ -1,7 +1,7 @@
-import { SignJWT } from 'jose';
+import { errors, SignJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { testEnv } from '../../test/fakes.js';
-import { createSupabaseTokenVerifier, payloadToUser } from './token-verifier.js';
+import { createSupabaseTokenVerifier, InvalidTokenError, isInvalidTokenError, payloadToUser } from './token-verifier.js';
 
 const SECRET = 'un-secreto-de-prueba-suficientemente-largo-para-hs256';
 const SUB = '0192f0a4-1c2b-7d3e-8f40-5a6b7c8d9e01';
@@ -34,13 +34,14 @@ describe('verificador de tokens de Supabase (HS256)', () => {
       await sign({ role: 'authenticated' }, { exp: '-1m' }),
     ];
     for (const token of bad) {
-      await expect(verify(token)).rejects.toThrow();
+      const error = await verify(token).catch((err: unknown) => err);
+      expect(isInvalidTokenError(error)).toBe(true);
     }
   });
 
   it('rechaza tokens del rol anónimo', async () => {
     const token = await sign({ role: 'anon' });
-    await expect(verify(token)).rejects.toThrow();
+    await expect(verify(token)).rejects.toBeInstanceOf(InvalidTokenError);
   });
 });
 
@@ -52,5 +53,18 @@ describe('payloadToUser', () => {
   it('recorta nombres largos y descarta los vacíos', () => {
     expect(payloadToUser({ sub: SUB, role: 'authenticated', user_metadata: { name: 'x'.repeat(100) } }).suggestedName).toHaveLength(80);
     expect(payloadToUser({ sub: SUB, role: 'authenticated', user_metadata: { name: '  ' } }).suggestedName).toBeNull();
+  });
+});
+
+describe('isInvalidTokenError', () => {
+  it('separa tokens malos (401) de fallas al verificar (503)', () => {
+    expect(isInvalidTokenError(new errors.JWTExpired('exp', {}))).toBe(true);
+    expect(isInvalidTokenError(new errors.JWSSignatureVerificationFailed())).toBe(true);
+    expect(isInvalidTokenError(new errors.JWKSNoMatchingKey())).toBe(true);
+    expect(isInvalidTokenError(new InvalidTokenError('x'))).toBe(true);
+    expect(isInvalidTokenError(new errors.JWKSTimeout())).toBe(false);
+    expect(isInvalidTokenError(new errors.JWKSInvalid())).toBe(false);
+    expect(isInvalidTokenError(new TypeError('fetch failed'))).toBe(false);
+    expect(isInvalidTokenError(null)).toBe(false);
   });
 });

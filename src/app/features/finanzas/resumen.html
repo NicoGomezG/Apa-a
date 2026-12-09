@@ -22,7 +22,7 @@
         <a class="btn btn-primary" routerLink="../importar">
           <i class="fa-solid fa-file-import me-2" aria-hidden="true"></i>Importar cartola
         </a>
-        <a class="btn btn-outline-primary" routerLink="../cuentas">Crear una cuenta</a>
+        <a class="btn btn-outline-primary" routerLink="../cuentas">Agregar banco o tarjeta</a>
         <a class="btn btn-outline-primary" routerLink="../suscripciones">Agregar suscripción</a>
       </div>
     </app-empty-state>
@@ -54,7 +54,7 @@
         <h2 id="base" class="apana-section-title">
           <i class="fa-solid fa-calendar-check" aria-hidden="true"></i>Gasto base por mes
         </h2>
-        <p class="text-secondary small">Lo mínimo que necesitas: suscripciones, <a routerLink="/finanzas/cuentas-fijas">cuentas fijas</a> (lo pagado o su estimado) y cuotas.</p>
+        <p class="text-secondary small">Lo mínimo que necesitas: suscripciones, <a routerLink="/finanzas/cuentas-fijas">cuentas del hogar</a> (lo pagado o su estimado) y cuotas.</p>
         <div class="table-responsive">
           <table class="table table-sm align-middle mb-0">
             <thead>
@@ -87,6 +87,18 @@
               del {{ formatDay(foreign.rate.date) }}: {{ rateLabel(foreign.rate.micros) }}. Los meses siguientes usan ese mismo valor.
             } @else {
               Además, {{ foreign.amount | money: foreign.currency }} en suscripciones en {{ foreign.currency }} este mes, sin
+              convertir: no pudimos obtener el tipo de cambio.
+            }
+          </p>
+        }
+        @for (foreign of s.foreignBills ?? []; track foreign.currency) {
+          <p class="small text-secondary mt-2 mb-0">
+            @if (foreign.converted !== null && foreign.rate) {
+              Incluye {{ foreign.amount | money: foreign.currency }} en cuentas del hogar en {{ foreign.currency }} este mes
+              (≈ {{ foreign.converted | money: s.currency }}), al {{ foreign.currency === 'USD' ? 'dólar' : 'euro' }} observado
+              del {{ formatDay(foreign.rate.date) }}: {{ rateLabel(foreign.rate.micros) }}.
+            } @else {
+              Además, {{ foreign.amount | money: foreign.currency }} en cuentas del hogar en {{ foreign.currency }} este mes, sin
               convertir: no pudimos obtener el tipo de cambio.
             }
           </p>
@@ -136,7 +148,7 @@
                   {{ item.label }}
                 </div>
                 <div class="small text-secondary">
-                  {{ formatDay(item.date) }}@if (item.type === 'bill') { · cuenta fija, estimado } @else if (item.estimated) { · estimado, aún sin facturar }
+                  {{ formatDay(item.date) }}@if (item.type === 'bill') { · cuenta del hogar, estimado } @else if (item.estimated) { · estimado, aún sin facturar }
                 </div>
               </div>
               <span class="fw-semibold text-nowrap">{{ item.amount | money: item.currency }}</span>

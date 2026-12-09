@@ -18,7 +18,10 @@ import {
   type BillStatus,
   billKindIcon,
   billKindLabel,
+  amountError,
   CURRENCIES,
+  DECIMALS_HINT,
+  hasDecimals,
 } from './finance.models';
 import { FinanceService } from './finance.service';
 
@@ -29,6 +32,15 @@ export const BILL_STATUS_LABELS: Record<BillStatus, string> = {
   pending: 'Por pagar',
   overdue: 'Vencida',
 };
+
+/**
+ * Mes de inicio a enviar: si es mensual no puede quedar en el futuro (venía de una bimestral/anual
+ * con el campo ya escondido y la cuenta desaparecería de los meses de antes).
+ */
+export function startMonthFor(everyMonths: number, startMonth: string, currentMonth: string): string | undefined {
+  if (!startMonth) return everyMonths === 1 ? currentMonth : undefined;
+  return everyMonths === 1 && startMonth > currentMonth ? currentMonth : startMonth;
+}
 
 /** Cuentas del mes en orden: vencidas, por pagar (por fecha) y pagadas al final. */
 export function sortForMonth(bills: Bill[]): Bill[] {
@@ -167,6 +179,8 @@ export class FinanzasCuentasFijas {
   protected readonly kindLabel = billKindLabel;
   protected readonly formatDay = formatDay;
   protected readonly formatMonth = formatMonth;
+  protected readonly decimalsHint = DECIMALS_HINT;
+  protected readonly hasDecimals = hasDecimals;
 
   protected readonly today = signal(todayIn(this.profile.timezone()));
   protected readonly month = signal(this.today().slice(0, 7));
@@ -181,6 +195,7 @@ export class FinanzasCuentasFijas {
   protected readonly expandedId = signal<string | null>(null);
   protected readonly payingId = signal<string | null>(null);
   protected readonly confirmDelete = signal<string | null>(null);
+  protected readonly confirmUnpay = signal<string | null>(null);
   protected draft: Draft = this.emptyDraft();
   protected payDraft = { amount: '', paidOn: '' };
 
@@ -202,10 +217,11 @@ export class FinanzasCuentasFijas {
     this.loading.set(true);
     try {
       const [data, accounts] = await Promise.all([this.finance.bills(this.month()), this.finance.accounts().catch(() => [])]);
-      this.data.set(data);
       this.accounts.set(accounts);
+      // Si se cambió de mes mientras cargaba, esta respuesta ya no sirve.
+      if (data.month === this.month()) this.data.set(data);
     } catch (error) {
-      this.status.set({ kind: 'error', message: apiErrorMessage(error, 'No pudimos cargar tus cuentas fijas.') });
+      this.status.set({ kind: 'error', message: apiErrorMessage(error, 'No pudimos cargar tus cuentas del hogar.') });
     } finally {
       this.loading.set(false);
     }
@@ -215,7 +231,34 @@ export class FinanzasCuentasFijas {
     this.month.set(addMonthsTo(this.month(), delta));
     this.payingId.set(null);
     this.expandedId.set(null);
-    void this.load();
+    this.confirmUnpay.set(null);
+    void this.refreshMonth();
+  }
+
+  /** Carga el mes elegido; descarta respuestas de un mes que ya no se está mirando. */
+  private async refreshMonth(): Promise<void> {
+    const requested = this.month();
+    this.loading.set(true);
+    try {
+      const data = await this.finance.bills(requested);
+      if (requested === this.month()) this.data.set(data);
+    } catch (error) {
+      if (requested === this.month()) {
+        this.status.set({ kind: 'error', message: apiErrorMessage(error, 'No pudimos cargar tus cuentas del hogar.') });
+      }
+    } finally {
+      if (requested === this.month()) this.loading.set(false);
+    }
+  }
+
+  /** "Empieza a contar desde marzo 2027" si la cuenta aún no parte en el mes que se mira. */
+  protected startsLater(bill: Bill): string | null {
+    return bill.startMonth > this.month() ? `Empieza a contar desde ${formatMonth(bill.startMonth)}` : null;
+  }
+
+  /** "este mes" o el mes que se mira ("noviembre 2026"). */
+  protected monthName(): string {
+    return this.isCurrentMonth() ? 'este mes' : formatMonth(this.month());
   }
 
   protected accountName(id: string | null): string | null {
@@ -249,7 +292,7 @@ export class FinanzasCuentasFijas {
   protected async pay(bill: Bill): Promise<void> {
     const amount = parseMoneyInput(this.payDraft.amount, bill.currency);
     if (amount === null || amount <= 0n) {
-      this.status.set({ kind: 'error', message: 'Escribe cuánto pagaste.' });
+      this.status.set({ kind: 'error', message: amountError(bill.currency, 'Escribe cuánto pagaste.') });
       return;
     }
     if (!this.payDraft.paidOn) {
@@ -264,10 +307,12 @@ export class FinanzasCuentasFijas {
   }
 
   protected async unpay(bill: Bill): Promise<void> {
+    const label = this.monthName();
     await this.run(async () => {
       await this.finance.unpayBill(bill.id, this.month());
+      this.confirmUnpay.set(null);
       await this.refresh();
-    }, 'Quitamos el pago de este mes.');
+    }, `Quitamos el pago de ${label}.`);
   }
 
   // --- Formulario ----------------------------------------------------------------------
@@ -335,7 +380,7 @@ export class FinanzasCuentasFijas {
     }
     const amount = parseMoneyInput(this.draft.amount, this.draft.currency);
     if (amount === null || amount <= 0n) {
-      this.status.set({ kind: 'error', message: 'Escribe cuánto pagas más o menos al mes.' });
+      this.status.set({ kind: 'error', message: amountError(this.draft.currency, 'Escribe cuánto pagas más o menos al mes.') });
       return;
     }
     const dueDay = Number(this.draft.dueDay);
@@ -352,8 +397,8 @@ export class FinanzasCuentasFijas {
       currency: this.draft.currency,
       dueDay,
       everyMonths,
-      // Mensual: desde este mes (o el que ya tenía). Bimestral/anual: el mes que eligió.
-      startMonth: this.draft.startMonth || undefined,
+      // Mensual: desde este mes (o el que ya tenía, si es anterior). Bimestral/anual: el mes que eligió.
+      startMonth: startMonthFor(everyMonths, this.draft.startMonth, this.today().slice(0, 7)),
       accountId: this.draft.accountId || null,
       autopay: this.draft.autopay,
       active: true,
@@ -390,7 +435,9 @@ export class FinanzasCuentasFijas {
 
   /** Recarga el mes (los totales los calcula el servidor). */
   private async refresh(): Promise<void> {
-    this.data.set(await this.finance.bills(this.month()));
+    const requested = this.month();
+    const data = await this.finance.bills(requested);
+    if (requested === this.month()) this.data.set(data);
   }
 
   private async run(action: () => Promise<void>, success: string): Promise<void> {

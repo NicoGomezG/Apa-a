@@ -1,7 +1,8 @@
+import type { FastifyInstance } from 'fastify';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { ALICE, bearer, createFakeDeps, testEnv } from './test/fakes.js';
-import { restoreOriginalUrl } from './vercel.js';
+import { getApp, resetAppForTests, restoreOriginalUrl } from './vercel.js';
 
 describe('restoreOriginalUrl (reescritura de Vercel)', () => {
   it('reconstruye la ruta desde __path', () => {
@@ -38,6 +39,28 @@ describe('restoreOriginalUrl (reescritura de Vercel)', () => {
       });
       expect(me.statusCode).toBe(200);
     } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('getApp (instancia por contenedor)', () => {
+  it('si arrancar falla, la siguiente invocación lo reintenta', async () => {
+    resetAppForTests();
+    const app = await buildApp(testEnv, createFakeDeps().deps);
+    let calls = 0;
+    const create = async (): Promise<FastifyInstance> => {
+      calls += 1;
+      if (calls === 1) throw new Error('base caída');
+      return app;
+    };
+    try {
+      await expect(getApp(create)).rejects.toThrow('base caída');
+      await expect(getApp(create)).resolves.toBe(app);
+      await expect(getApp(create)).resolves.toBe(app);
+      expect(calls).toBe(2);
+    } finally {
+      resetAppForTests();
       await app.close();
     }
   });

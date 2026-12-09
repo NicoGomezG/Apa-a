@@ -96,6 +96,13 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRoutesDeps> = async (ap
     async (request, reply) => {
       const user = currentUser(request);
 
+      // Sin la clave secreta no se puede borrar la identidad: no se toca nada para no dejar
+      // una cuenta vacía con acceso abierto.
+      if (!deps.authAdmin.isConfigured()) {
+        request.log.error('account deletion unavailable: SUPABASE_SECRET_KEY missing');
+        throw new AppError(503, 'ACCOUNT_DELETE_UNAVAILABLE', 'Por ahora no podemos eliminar cuentas. Intenta más tarde.');
+      }
+
       // Primero los datos y después la identidad: si fallara lo segundo, no
       // quedan datos huérfanos y el usuario puede reintentar (todo es idempotente).
       await deps.account.deleteAllData(user.id);

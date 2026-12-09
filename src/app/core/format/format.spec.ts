@@ -1,4 +1,4 @@
-import { addMonthsTo, currencyExponent, formatDay, formatLongDate, formatMoney, formatMonth, greetingFor, moneyToInput, parseMoneyInput, todayIn } from './format';
+import { addMonthsTo, currencyExponent, formatDay, formatLongDate, formatMoney, formatMonth, greetingFor, hourIn, moneyToInput, parseMoneyInput, todayIn } from './format';
 
 const plain = (value: string) => value.replace(/\s/g, ' ');
 
@@ -89,5 +89,20 @@ describe('montos escritos a mano', () => {
     expect(moneyToInput('1234567')).toBe('1.234.567');
     expect(moneyToInput(1299n, 'USD')).toBe('12,99');
     expect(moneyToInput('-500')).toBe('-500');
+  });
+});
+
+describe('formatos reutilizados', () => {
+  it('repetir llamadas da exactamente lo mismo y no mezcla opciones', () => {
+    const date = new Date('2026-11-25T15:00:00Z');
+    expect(formatMoney(12990n)).toBe(formatMoney(12990n));
+    expect(formatMoney(1299n, 'USD')).not.toBe(formatMoney(1299n));
+    expect(formatDay('2026-11-25')).toBe(formatDay('2026-11-25'));
+    expect(formatDay('2026-11-25', true)).not.toBe(formatDay('2026-11-25'));
+    expect(formatMonth('2026-11', true)).not.toBe(formatMonth('2026-11'));
+    expect(todayIn('Pacific/Kiritimati', date)).toBe('2026-11-26');
+    expect(todayIn('America/Santiago', date)).toBe('2026-11-25');
+    expect(hourIn(date, 'UTC')).toBe(15);
+    expect(formatLongDate(date, 'UTC')).toBe(formatLongDate(date, 'UTC'));
   });
 });

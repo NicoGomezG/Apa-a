@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { birthdayPeople, friendName } from './friends';
+import { birthdayPeople, friendName, friendOptionLabel, nicknamesById, sharedName } from './friends';
 import type { Contact, Friend } from './people.models';
 
 const contact = (data: Partial<Contact>): Contact => ({
@@ -34,6 +34,27 @@ describe('friendName', () => {
     expect(friendName(friend({ nickname: 'Cuca' }))).toBe('Cuca');
     expect(friendName(friend({ nickname: '  ' }))).toBe('Cami R.');
     expect(friendName(friend({ displayName: null }))).toBe('Amigo sin nombre');
+  });
+});
+
+describe('sharedName (nombre que ve el resto del grupo)', () => {
+  it('usa el nombre del perfil del amigo, nunca tu apodo', () => {
+    expect(sharedName(friend({ nickname: 'Cuca' }), contact({ name: 'Camila' }))).toBe('Cami R.');
+    expect(sharedName(friend({ nickname: 'Cuca', displayName: null }), contact({ name: 'Camila', nickname: 'Cuca' }))).toBe('Camila');
+    expect(sharedName(friend({ nickname: 'Cuca', displayName: ' ' }), null)).toBe('Amigo sin nombre');
+    expect(sharedName(null, contact({ name: 'Camila', nickname: 'Cuca' }))).toBe('Camila');
+  });
+
+  it('la opción del selector muestra tu apodo y con qué nombre quedará', () => {
+    expect(friendOptionLabel(friend({ nickname: 'Cuca' }))).toBe('Cuca (Cami R.)');
+    expect(friendOptionLabel(friend({}))).toBe('Cami R.');
+  });
+});
+
+describe('nicknamesById', () => {
+  it('solo los amigos con apodo, sin espacios', () => {
+    const map = nicknamesById([friend({ userId: 'a', nickname: ' Cuca ' }), friend({ userId: 'b' }), friend({ userId: 'c', nickname: '  ' })]);
+    expect([...map]).toEqual([['a', 'Cuca']]);
   });
 });
 

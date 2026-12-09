@@ -90,6 +90,9 @@
               <option [value]="option.value">{{ option.label }}</option>
             }
           </select>
+          <div class="form-text">
+            Es la moneda de tus totales. Con pesos chilenos, las suscripciones en dólares o euros se suman convertidas al valor del día.
+          </div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
           <button class="btn btn-primary" type="submit" [disabled]="saving() === 'preferences'">
@@ -104,15 +107,51 @@
   </div>
 
   <div class="col-12 col-xl-6 d-grid gap-4 align-content-start">
+    <section class="apana-card" aria-labelledby="instalar">
+      <h2 id="instalar" class="apana-section-title"><i class="fa-solid fa-mobile-screen" aria-hidden="true"></i>Instalar en tu celular</h2>
+      @switch (installer.platform()) {
+        @case ('installed') {
+          <p class="mb-0 text-success"><i class="fa-solid fa-circle-check me-1" aria-hidden="true"></i>Ya estás usando Apaña instalada.</p>
+        }
+        @case ('prompt') {
+          <p class="text-secondary">Agrega Apaña a tu pantalla de inicio para abrirla como una app, sin buscar la página.</p>
+          <button type="button" class="btn btn-primary" (click)="installer.install()">
+            <i class="fa-solid fa-download me-1" aria-hidden="true"></i>Instalar Apaña
+          </button>
+        }
+        @case ('ios') {
+          <p class="text-secondary">Agrega Apaña a tu pantalla de inicio para abrirla como una app. En Safari:</p>
+          <ol class="mb-0 ps-3 d-grid gap-1">
+            <li>Toca <strong>Compartir</strong> <i class="fa-solid fa-arrow-up-from-bracket" aria-label="(el cuadrado con la flecha hacia arriba)"></i>.</li>
+            <li>Elige <strong>Agregar a inicio</strong> (baja en la lista si no lo ves).</li>
+            <li>Toca <strong>Agregar</strong>.</li>
+          </ol>
+        }
+        @default {
+          <p class="mb-0 text-secondary">
+            Desde el celular puedes agregar Apaña a tu pantalla de inicio. En iPhone: Safari → Compartir → <strong>Agregar a inicio</strong>.
+            En Android: menú de Chrome (⋮) → <strong>Instalar app</strong> o <strong>Agregar a la pantalla principal</strong>.
+          </p>
+        }
+      }
+    </section>
+
     <section class="apana-card" aria-labelledby="seguridad">
       <h2 id="seguridad" class="apana-section-title"><i class="fa-solid fa-lock" aria-hidden="true"></i>Seguridad</h2>
-      <p class="text-secondary">
-        Para cambiar tu contraseña te enviamos un enlace a <strong>{{ email() }}</strong>. Así nadie puede cambiarla
-        solo porque dejaste la sesión abierta.
-      </p>
+      @if (googleOnly()) {
+        <p class="text-secondary">
+          Entras con Google. Si quieres también entrar con correo y contraseña, te enviamos un enlace para crearla
+          a <strong>{{ email() }}</strong>.
+        </p>
+      } @else {
+        <p class="text-secondary">
+          Para cambiar tu contraseña te enviamos un enlace a <strong>{{ email() }}</strong>. Así nadie puede cambiarla
+          solo porque dejaste la sesión abierta.
+        </p>
+      }
       <div class="d-flex flex-wrap align-items-center gap-2">
         <button class="btn btn-outline-primary" type="button" (click)="sendPasswordLink()" [disabled]="saving() === 'password' || !email()">
-          {{ saving() === 'password' ? 'Enviando…' : 'Enviarme el enlace' }}
+          {{ saving() === 'password' ? 'Enviando…' : googleOnly() ? 'Crear contraseña' : 'Enviarme el enlace' }}
         </button>
         @if (passwordStatus(); as status) {
           <span role="status" [class]="status.kind === 'success' ? 'text-success' : 'text-danger'">{{ status.message }}</span>
@@ -139,7 +178,7 @@
         <input id="deleteConfirmation" class="form-control flex-grow-1 w-auto" autocomplete="off"
                [(ngModel)]="deleteConfirmation" [placeholder]="deletePhrase" />
         <button class="btn btn-danger" type="button" (click)="deleteAccount()"
-                [disabled]="deleteConfirmation !== deletePhrase || saving() === 'delete'">
+                [disabled]="!deleteConfirmed(deleteConfirmation) || saving() === 'delete'">
           {{ saving() === 'delete' ? 'Eliminando…' : 'Eliminar cuenta' }}
         </button>
       </div>

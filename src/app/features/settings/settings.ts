@@ -2,13 +2,19 @@ import { Component, effect, inject, signal, type WritableSignal } from '@angular
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
+import { InstallService } from '../../core/pwa/install.service';
 import { apiErrorMessage } from '../../core/http-errors';
-import { DELETE_CONFIRMATION, ProfileService } from '../../core/profile/profile.service';
+import { DELETE_CONFIRMATION, ProfileService, type Me } from '../../core/profile/profile.service';
 import { PageHeader } from '../../shared/ui/page-header';
 import { MONTH_NAMES } from '../../core/calendar/birthdays';
 
 type Status = { kind: 'success' | 'error'; message: string } | null;
 type SavingKey = 'profile' | 'preferences' | 'password' | 'export' | 'delete';
+
+/** La frase se acepta sin importar mayúsculas ni espacios al borde; al servidor va la constante. */
+export function deleteConfirmed(text: string): boolean {
+  return text.trim().toUpperCase() === DELETE_CONFIRMATION;
+}
 
 const CHILE_TIMEZONES = [
   { value: 'America/Santiago', label: 'Chile continental (Santiago)' },
@@ -25,6 +31,7 @@ export class Settings {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   protected readonly profile = inject(ProfileService);
+  protected readonly installer = inject(InstallService);
 
   protected readonly chileTimezones = CHILE_TIMEZONES;
   protected readonly otherTimezones = Intl.supportedValuesOf('timeZone').filter(
@@ -48,6 +55,8 @@ export class Settings {
   protected timezone = '';
   protected currency = '';
   protected readonly email = this.auth.email;
+  protected readonly googleOnly = this.auth.googleOnly;
+  protected readonly deleteConfirmed = deleteConfirmed;
   protected deleteConfirmation = '';
 
   protected readonly saving = signal<SavingKey | null>(null);
@@ -56,19 +65,31 @@ export class Settings {
   protected readonly passwordStatus = signal<Status>(null);
   protected readonly privacyStatus = signal<Status>(null);
 
+  /** El formulario se llena una sola vez: después, guardar una sección no pisa lo que se edita en la otra. */
+  private filled = false;
+
   constructor() {
     effect(() => {
       const me = this.profile.me();
-      if (!me) return;
-      this.displayName = me.displayName ?? '';
-      this.birthDay = me.birthDay;
-      this.birthMonth = me.birthMonth;
-      this.birthYear = me.birthYear ? String(me.birthYear) : '';
-      this.phone = me.phone ?? '';
-      this.sharePhone = me.sharePhone;
-      this.timezone = me.preferences.timezone;
-      this.currency = me.preferences.currency;
+      if (!me || this.filled) return;
+      this.filled = true;
+      this.fillProfile(me);
+      this.fillPreferences(me);
     });
+  }
+
+  private fillProfile(me: Me): void {
+    this.displayName = me.displayName ?? '';
+    this.birthDay = me.birthDay;
+    this.birthMonth = me.birthMonth;
+    this.birthYear = me.birthYear ? String(me.birthYear) : '';
+    this.phone = me.phone ?? '';
+    this.sharePhone = me.sharePhone;
+  }
+
+  private fillPreferences(me: Me): void {
+    this.timezone = me.preferences.timezone;
+    this.currency = me.preferences.currency;
   }
 
   protected async saveProfile(): Promise<void> {
@@ -78,7 +99,7 @@ export class Settings {
       return;
     }
     await this.run('profile', this.profileStatus, async () => {
-      await this.profile.updateProfile({
+      const me = await this.profile.updateProfile({
         displayName: this.displayName,
         birthDay: this.birthDay,
         birthMonth: this.birthMonth,
@@ -86,13 +107,14 @@ export class Settings {
         phone: this.phone.trim(),
         sharePhone: this.phone.trim() ? this.sharePhone : false,
       });
+      this.fillProfile(me);
       return 'Guardamos tu perfil.';
     });
   }
 
   protected async savePreferences(): Promise<void> {
     await this.run('preferences', this.preferencesStatus, async () => {
-      await this.profile.updatePreferences({ timezone: this.timezone, currency: this.currency });
+      this.fillPreferences(await this.profile.updatePreferences({ timezone: this.timezone, currency: this.currency }));
       return 'Guardamos tus preferencias.';
     });
   }
@@ -107,7 +129,7 @@ export class Settings {
     this.saving.set(null);
     this.passwordStatus.set(
       result.ok
-        ? { kind: 'success', message: 'Te enviamos el enlace. Ábrelo desde este dispositivo.' }
+        ? { kind: 'success', message: 'Te enviamos el enlace. Ábrelo en este mismo navegador.' }
         : { kind: 'error', message: result.message },
     );
   }
@@ -120,10 +142,11 @@ export class Settings {
   }
 
   protected async deleteAccount(): Promise<void> {
-    if (this.deleteConfirmation !== DELETE_CONFIRMATION) return;
+    if (!deleteConfirmed(this.deleteConfirmation)) return;
     this.saving.set('delete');
     try {
       await this.profile.deleteAccount();
+      // signOut avisa a los servicios (perfil, chat…) para que borren lo que tienen en memoria.
       await this.auth.signOut();
       await this.router.navigate(['/auth/ingresar'], { queryParams: { cuenta: 'eliminada' } });
     } catch (error) {

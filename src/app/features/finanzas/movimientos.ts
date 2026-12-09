@@ -1,12 +1,15 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { formatDay, formatMonth, parseMoneyInput, todayIn } from '../../core/format/format';
+import { formatDay, formatMonth, moneyToInput, parseMoneyInput, todayIn } from '../../core/format/format';
 import { MoneyPipe } from '../../core/format/money.pipe';
 import { apiErrorMessage } from '../../core/http-errors';
 import { ProfileService } from '../../core/profile/profile.service';
 import { EmptyState } from '../../shared/ui/empty-state';
 import {
+  amountError,
+  DECIMALS_HINT,
+  hasDecimals,
   CATEGORIES,
   categoryIcon,
   categoryLabel,
@@ -22,6 +25,31 @@ import { FinanceService } from './finance.service';
 import { MonthPicker } from '../../shared/ui/month-picker';
 
 type Direction = 'out' | 'in';
+type Status = { kind: 'success' | 'error'; message: string } | null;
+
+/**
+ * Monto con signo según el tipo: gasto en negativo, ingreso en positivo; traspasos y pagos de
+ * tarjeta mantienen el sentido que tenían (sale o entra de la cuenta).
+ */
+export function signedAmount(kind: TransactionKind, value: bigint, previous: bigint): bigint {
+  const abs = value < 0n ? -value : value;
+  if (kind === 'expense') return -abs;
+  if (kind === 'income') return abs;
+  return previous < 0n ? -abs : abs;
+}
+
+/** Gastos e ingresos del mes, separados por moneda (nunca se suman pesos con dólares). */
+export function totalsByCurrency(transactions: Pick<Transaction, 'kind' | 'amount' | 'currency'>[]) {
+  const totals = new Map<string, { spent: bigint; income: bigint }>();
+  for (const tx of transactions) {
+    if (tx.kind !== 'expense' && tx.kind !== 'income') continue;
+    const row = totals.get(tx.currency) ?? { spent: 0n, income: 0n };
+    if (tx.kind === 'expense') row.spent -= BigInt(tx.amount);
+    else row.income += BigInt(tx.amount);
+    totals.set(tx.currency, row);
+  }
+  return [...totals].map(([currency, row]) => ({ currency, ...row, hasIncome: row.income > 0n }));
+}
 
 interface Draft {
   accountId: string;
@@ -77,6 +105,8 @@ export class FinanzasMovimientos {
   protected readonly categoryIcon = categoryIcon;
   protected readonly formatDay = formatDay;
   protected readonly formatMonth = formatMonth;
+  protected readonly decimalsHint = DECIMALS_HINT;
+  protected readonly hasDecimals = hasDecimals;
 
   protected readonly month = signal(todayIn(this.profile.timezone()).slice(0, 7));
   protected readonly accountFilter = signal('');
@@ -85,31 +115,27 @@ export class FinanzasMovimientos {
   protected readonly plans = signal<InstallmentPlan[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
-  protected readonly status = signal<string | null>(null);
+  protected readonly status = signal<Status>(null);
+  /** Una acción a la vez (guardar, editar, eliminar). */
+  protected readonly busy = signal(false);
 
   protected readonly showForm = signal(false);
   protected readonly saving = signal(false);
   protected draft: Draft = this.emptyDraft();
 
   protected readonly editingId = signal<string | null>(null);
-  protected edit: { description: string; kind: TransactionKind; category: Category | '' } = {
+  protected edit: { description: string; kind: TransactionKind; category: Category | ''; amount: string; date: string } = {
     description: '',
     kind: 'expense',
     category: '',
+    amount: '',
+    date: '',
   };
   protected readonly confirmDeleteId = signal<string | null>(null);
 
   protected readonly accountById = computed(() => new Map(this.accounts().map((account) => [account.id, account])));
 
-  protected readonly totals = computed(() => {
-    let spent = 0n;
-    let income = 0n;
-    for (const tx of this.transactions()) {
-      if (tx.kind === 'expense') spent -= BigInt(tx.amount);
-      if (tx.kind === 'income') income += BigInt(tx.amount);
-    }
-    return { spent, income, hasIncome: income > 0n };
-  });
+  protected readonly totals = computed(() => totalsByCurrency(this.transactions()));
 
   protected readonly activePlans = computed(() => this.plans().filter((plan) => !plan.status.finished));
   protected readonly finishedPlans = computed(() => this.plans().filter((plan) => plan.status.finished));
@@ -147,13 +173,22 @@ export class FinanzasMovimientos {
   private async loadTransactions(month: string, accountId: string): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
+    // Si se cambió de mes o de cuenta mientras cargaba, la respuesta ya no sirve.
+    const current = () => month === this.month() && accountId === this.accountFilter();
     try {
       const result = await this.finance.transactions(month, accountId || undefined);
-      this.transactions.set(result.transactions);
+      if (current()) this.transactions.set(result.transactions);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'No pudimos cargar tus movimientos.'));
+      if (current()) this.error.set(apiErrorMessage(error, 'No pudimos cargar tus movimientos.'));
     } finally {
-      this.loading.set(false);
+      if (current()) this.loading.set(false);
+    }
+  }
+
+  protected toggleForm(): void {
+    this.showForm.set(!this.showForm());
+    if (this.showForm()) {
+      setTimeout(() => document.getElementById('form-movimiento')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   }
 
@@ -168,8 +203,12 @@ export class FinanzasMovimientos {
   protected async create(): Promise<void> {
     const currency = this.currencyOf(this.draft.accountId);
     const value = parseMoneyInput(this.draft.amount, currency);
+    if (this.draft.amount.trim() && value === null) {
+      this.status.set({ kind: 'error', message: amountError(currency, 'Revisa el monto.') });
+      return;
+    }
     if (!this.draft.accountId || !this.draft.description.trim() || value === null || value === 0n) {
-      this.status.set('Completa cuenta, descripción y un monto válido.');
+      this.status.set({ kind: 'error', message: 'Completa cuenta, descripción y un monto válido.' });
       return;
     }
     const abs = value < 0n ? -value : value;
@@ -189,14 +228,14 @@ export class FinanzasMovimientos {
       const { accountId: keepAccount, date: savedDate } = this.draft;
       this.draft = { ...this.emptyDraft(), accountId: keepAccount };
       this.showForm.set(false);
-      this.status.set('Guardamos el movimiento.');
+      this.status.set({ kind: 'success', message: 'Guardamos el movimiento.' });
       if (savedDate.slice(0, 7) !== this.month()) {
         this.month.set(savedDate.slice(0, 7));
         return;
       }
       await this.loadTransactions(this.month(), this.accountFilter());
     } catch (error) {
-      this.status.set(apiErrorMessage(error));
+      this.status.set({ kind: 'error', message: apiErrorMessage(error) });
     } finally {
       this.saving.set(false);
     }
@@ -204,52 +243,83 @@ export class FinanzasMovimientos {
 
   protected startEdit(tx: Transaction): void {
     this.confirmDeleteId.set(null);
-    this.edit = { description: tx.description, kind: tx.kind, category: tx.category ?? '' };
+    const amount = BigInt(tx.amount);
+    this.edit = {
+      description: tx.description,
+      kind: tx.kind,
+      category: tx.category ?? '',
+      amount: moneyToInput(amount < 0n ? -amount : amount, tx.currency),
+      date: tx.date,
+    };
     this.editingId.set(tx.id);
   }
 
-  protected async saveEdit(tx: Transaction): Promise<void> {
+  /** Corre una acción sobre la lista de a una, con el error en el aviso. */
+  private async run(action: () => Promise<void>, success?: string): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.status.set(null);
     try {
+      await action();
+      if (success) this.status.set({ kind: 'success', message: success });
+    } catch (error) {
+      this.status.set({ kind: 'error', message: apiErrorMessage(error) });
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async saveEdit(tx: Transaction): Promise<void> {
+    const value = parseMoneyInput(this.edit.amount, tx.currency);
+    if (value === null || value === 0n) {
+      this.status.set({ kind: 'error', message: amountError(tx.currency, 'Revisa el monto.') });
+      return;
+    }
+    if (!this.edit.date) {
+      this.status.set({ kind: 'error', message: 'Indica la fecha.' });
+      return;
+    }
+    await this.run(async () => {
       const updated = await this.finance.updateTransaction(tx.id, {
         description: this.edit.description.trim() || tx.description,
         kind: this.edit.kind,
         category: this.edit.category || null,
+        // El signo sigue al tipo: si pasa de gasto a ingreso deja de ser negativo.
+        amount: signedAmount(this.edit.kind, value, BigInt(tx.amount)).toString(),
+        date: this.edit.date,
       });
-      this.transactions.update((list) => list.map((item) => (item.id === tx.id ? updated : item)));
       this.editingId.set(null);
-    } catch (error) {
-      this.status.set(apiErrorMessage(error));
-    }
+      // Si cambió de mes, ya no va en esta lista.
+      if (updated.date.slice(0, 7) !== this.month()) {
+        this.transactions.update((list) => list.filter((item) => item.id !== tx.id));
+      } else {
+        this.transactions.update((list) => list.map((item) => (item.id === tx.id ? updated : item)));
+      }
+    }, 'Guardamos los cambios.');
   }
 
   protected async remove(tx: Transaction): Promise<void> {
-    try {
+    await this.run(async () => {
       await this.finance.deleteTransaction(tx.id);
       this.transactions.update((list) => list.filter((item) => item.id !== tx.id));
       this.confirmDeleteId.set(null);
       this.editingId.set(null);
-    } catch (error) {
-      this.status.set(apiErrorMessage(error));
-    }
+    }, 'Eliminamos el movimiento.');
   }
 
   protected async setPlanCategory(plan: InstallmentPlan, category: string): Promise<void> {
-    try {
+    await this.run(async () => {
       const updated = await this.finance.updateInstallment(plan.id, { category: category || null });
       this.plans.update((list) => list.map((item) => (item.id === plan.id ? updated : item)));
-    } catch (error) {
-      this.status.set(apiErrorMessage(error));
-    }
+    });
   }
 
   protected async removePlan(plan: InstallmentPlan): Promise<void> {
-    try {
+    await this.run(async () => {
       await this.finance.deleteInstallment(plan.id);
       this.plans.update((list) => list.filter((item) => item.id !== plan.id));
       this.confirmDeleteId.set(null);
-    } catch (error) {
-      this.status.set(apiErrorMessage(error));
-    }
+    }, 'Eliminamos la compra en cuotas.');
   }
 
   protected planProgress(plan: InstallmentPlan): number {

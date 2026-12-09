@@ -4,6 +4,9 @@ import { badRequest, notFound } from '../../lib/errors.js';
 import { day, optionalText, text } from '../../lib/schemas.js';
 import { currentUser } from '../../plugins/auth.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
+import { todayIn } from '../finance/finance.dates.js';
+import { ensureProfile } from '../profile/profile.routes.js';
+import type { ProfileRepository } from '../profile/profile.repository.js';
 import {
   type HealthTrackerInput,
   type HealthTrackerRecord,
@@ -13,7 +16,9 @@ import {
 
 export interface HealthTrackersRoutesDeps {
   healthTrackers: HealthTrackersRepository;
+  profiles: ProfileRepository;
   audit: AuditRepository;
+  now?: () => Date;
 }
 
 const dayNumber = (value: string) => Date.parse(`${value}T00:00:00Z`) / 86_400_000;
@@ -177,6 +182,9 @@ export const healthTrackersRoutes: FastifyPluginAsyncZod<HealthTrackersRoutesDep
     const tracker = await owned(user.id, request.params.id);
     if (tracker.kind !== 'replacement') throw badRequest('Solo los recambios se marcan como cambiados');
     if (request.body.day < tracker.startDate) throw badRequest('No puede ser antes del inicio');
+    const profile = await ensureProfile(deps, user);
+    const today = todayIn(profile.preferences.timezone, (deps.now ?? (() => new Date()))());
+    if (request.body.day > today) throw badRequest('No puede ser un día futuro');
     await deps.healthTrackers.addChange(user.id, tracker.id, request.body.day);
     await audit(user.id, 'health.tracker.event.recorded', tracker.id);
     return reply.status(201).send(await owned(user.id, tracker.id));

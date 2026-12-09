@@ -72,16 +72,19 @@
       } @else if (section.key === 'salud' && healthItems().length > 0) {
         <ul class="list-unstyled d-grid gap-2 mb-3">
           @for (item of healthItems(); track item.key) {
-            <li class="d-flex align-items-start gap-2">
-              <i class="fa-solid {{ item.icon }} mt-1" [class.text-danger]="item.urgent" [style.color]="item.urgent ? null : 'var(--apana-section-color)'" aria-hidden="true"></i>
-              <div class="min-w-0">
-                <div class="fw-semibold text-truncate">{{ item.label }}</div>
-                <div class="small" [class.text-danger]="item.urgent">{{ item.detail }}</div>
-              </div>
+            <li>
+              <a class="d-flex align-items-start gap-2 text-reset text-decoration-none" routerLink="/salud"
+                 [queryParams]="item.vista ? { vista: item.vista } : {}">
+                <i class="fa-solid {{ item.icon }} mt-1" [class.text-danger]="item.urgent" [style.color]="item.urgent ? null : 'var(--apana-section-color)'" aria-hidden="true"></i>
+                <span class="min-w-0">
+                  <span class="d-block fw-semibold text-truncate">{{ item.label }}</span>
+                  <span class="d-block small" [class.text-danger]="item.urgent">{{ item.detail }}</span>
+                </span>
+              </a>
             </li>
           }
         </ul>
-        <a class="btn btn-sm btn-outline-primary" routerLink="/salud" [queryParams]="{ vista: 'remedios' }">Ver salud</a>
+        <a class="btn btn-sm btn-outline-primary" routerLink="/salud" [queryParams]="healthTab() ? { vista: healthTab() } : {}">Ver salud</a>
       } @else if (section.key === 'agenda' && nextHoliday(); as holiday) {
         <p class="mb-1">Próximo feriado</p>
         <p class="fw-semibold mb-3">

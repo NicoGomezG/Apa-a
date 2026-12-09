@@ -6,13 +6,26 @@ import { ProfileService } from '../../core/profile/profile.service';
 import { EmptyState } from '../../shared/ui/empty-state';
 import { AmigosTabs } from './amigos-tabs';
 import { ChatThread } from './chat-thread';
-import { CHAT_ROUTE_KIND, type ChatKind, ChatService, type ChatThreadSummary } from './chat.service';
+import { CHAT_ROUTE_KIND, type ChatKind, ChatService, type ChatThreadPage, type ChatThreadSummary } from './chat.service';
+import { nicknamesById } from './friends';
+import { PeopleService } from './people.service';
 
 /** Cada cuánto se refresca la lista mientras está abierta. */
 const LIST_POLL_MS = 15_000;
 
 const threadTitle = (thread: Pick<ChatThreadSummary, 'kind' | 'title' | 'readOnly'>) =>
   thread.title ?? (thread.readOnly ? 'Conversación anterior' : thread.kind === 'friend' ? 'Amigo sin nombre' : 'Grupo');
+
+/**
+ * Título de la conversación. El chat trae el nombre real del amigo; acá se cruza con tus amigos para
+ * mostrar el apodo que le pusiste (solo lo ves tú, como en Amigos y Gastos).
+ */
+function chatTitle(
+  thread: Pick<ChatThreadSummary, 'kind' | 'id' | 'title' | 'readOnly'>,
+  nicknames: Map<string, string>,
+): string {
+  return (thread.kind === 'friend' ? nicknames.get(thread.id) : undefined) ?? threadTitle(thread);
+}
 
 /** Lista de conversaciones con amigos y grupos de gastos. */
 @Component({
@@ -123,13 +136,14 @@ const threadTitle = (thread: Pick<ChatThreadSummary, 'kind' | 'title' | 'readOnl
 })
 export class PersonasMensajes {
   private readonly chat = inject(ChatService);
+  private readonly people = inject(PeopleService);
   private readonly profile = inject(ProfileService);
 
   protected readonly routeKind = CHAT_ROUTE_KIND;
   protected readonly threads = signal<ChatThreadSummary[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
-  protected readonly title = threadTitle;
+  private readonly nicknames = signal<Map<string, string>>(new Map());
 
   private readonly timeFormat = computed(
     () => new Intl.DateTimeFormat(DEFAULT_LOCALE, { hour: '2-digit', minute: '2-digit', timeZone: this.profile.timezone() }),
@@ -140,6 +154,10 @@ export class PersonasMensajes {
 
   constructor() {
     void this.load();
+    void this.people
+      .friends()
+      .then((friends) => this.nicknames.set(nicknamesById(friends)))
+      .catch(() => undefined);
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void this.load(true);
     }, LIST_POLL_MS);
@@ -157,8 +175,12 @@ export class PersonasMensajes {
     }
   }
 
+  protected title(thread: ChatThreadSummary): string {
+    return chatTitle(thread, this.nicknames());
+  }
+
   protected initial(thread: ChatThreadSummary): string {
-    return threadTitle(thread).charAt(0).toUpperCase();
+    return this.title(thread).charAt(0).toUpperCase();
   }
 
   protected when(iso: string): string {
@@ -186,7 +208,7 @@ export class PersonasMensajes {
             <a class="btn btn-sm btn-outline-primary" [routerLink]="groupLink()">Ver el grupo</a>
           }
         </header>
-        <app-chat-thread [kind]="k" [threadId]="id()" />
+        <app-chat-thread [kind]="k" [threadId]="id()" (opened)="onOpened(k, $event)" />
       </section>
     } @else {
       <p>No encontramos esa conversación.</p>
@@ -209,7 +231,7 @@ export class PersonasMensajes {
   `,
 })
 export class PersonasConversacion {
-  private readonly chat = inject(ChatService);
+  private readonly people = inject(PeopleService);
 
   /** Parámetros de la ruta (withComponentInputBinding). */
   readonly kind = input.required<string>();
@@ -218,27 +240,32 @@ export class PersonasConversacion {
   protected readonly chatKind = computed<ChatKind | null>(() =>
     this.kind() === CHAT_ROUTE_KIND.friend ? 'friend' : this.kind() === CHAT_ROUTE_KIND.group ? 'group' : null,
   );
-  private readonly summary = signal<ChatThreadSummary | null>(null);
+  /** Lo que trae la conversación al abrirse (se vuelve a emitir si cambia el id). */
+  private readonly page = signal<(Pick<ChatThreadPage, 'title' | 'readOnly' | 'owned'> & { kind: ChatKind; id: string }) | null>(null);
+  private readonly nicknames = signal<Map<string, string>>(new Map());
+  /** Solo vale si corresponde a la conversación abierta (al cambiar de id, hasta que cargue la nueva). */
+  private readonly current = computed(() => {
+    const page = this.page();
+    return page && page.kind === this.chatKind() && page.id === this.id() ? page : null;
+  });
   protected readonly heading = computed(() => {
-    const summary = this.summary();
-    return summary ? threadTitle(summary) : this.chatKind() === 'group' ? 'Chat del grupo' : 'Conversación';
+    const page = this.current();
+    return page ? chatTitle(page, this.nicknames()) : this.chatKind() === 'group' ? 'Chat del grupo' : 'Conversación';
   });
   /** El dueño entra a su grupo; el amigo, a la vista compartida. */
   protected readonly groupLink = computed(() => [
-    this.summary()?.owned === false ? '/personas/compartidos' : '/personas/gastos',
+    this.current()?.owned === false ? '/personas/compartidos' : '/personas/gastos',
     this.id(),
   ]);
 
   constructor() {
-    void this.loadSummary();
+    void this.people
+      .friends()
+      .then((friends) => this.nicknames.set(nicknamesById(friends)))
+      .catch(() => undefined);
   }
 
-  private async loadSummary(): Promise<void> {
-    try {
-      const threads = await this.chat.threads();
-      this.summary.set(threads.find((thread) => thread.kind === this.chatKind() && thread.id === this.id()) ?? null);
-    } catch {
-      // El título es opcional: la conversación carga igual.
-    }
+  protected onOpened(kind: ChatKind, page: Pick<ChatThreadPage, 'title' | 'readOnly' | 'owned'>): void {
+    this.page.set({ ...page, kind, id: this.id() });
   }
 }

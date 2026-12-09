@@ -76,7 +76,7 @@ export const routes: Routes = [
           },
           {
             path: 'cuentas',
-            title: 'Cuentas · Finanzas · Apaña',
+            title: 'Bancos y tarjetas · Finanzas · Apaña',
             loadComponent: () => import('./features/finanzas/cuentas').then((m) => m.FinanzasCuentas),
           },
           {
@@ -86,7 +86,7 @@ export const routes: Routes = [
           },
           {
             path: 'cuentas-fijas',
-            title: 'Cuentas fijas · Finanzas · Apaña',
+            title: 'Cuentas del hogar · Finanzas · Apaña',
             loadComponent: () => import('./features/finanzas/cuentas-fijas').then((m) => m.FinanzasCuentasFijas),
           },
           {

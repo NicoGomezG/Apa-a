@@ -26,6 +26,11 @@ export interface HealthRepository {
   listVisits(userId: string): Promise<HealthVisitRecord[]>;
   findVisit(userId: string, id: string): Promise<HealthVisitRecord | null>;
   createVisit(userId: string, data: HealthVisitInput): Promise<HealthVisitRecord>;
+  /**
+   * "Ya fui": crea la consulta y marca como cumplido el control de `completesVisitId`, en una sola
+   * transacción. Devuelve null (sin crear nada) si esa consulta no es del usuario.
+   */
+  createVisitCompleting(userId: string, data: HealthVisitInput, completesVisitId: string): Promise<HealthVisitRecord | null>;
   updateVisit(userId: string, id: string, changes: Partial<HealthVisitInput>): Promise<HealthVisitRecord | null>;
   deleteVisit(userId: string, id: string): Promise<boolean>;
 }
@@ -76,6 +81,19 @@ export function createPrismaHealthRepository(prisma: PrismaClient): HealthReposi
     async createVisit(userId, data) {
       const { visitDate, ...rest } = toData(data);
       return fromRow(await prisma.healthVisit.create({ data: { ...rest, specialty: data.specialty, visitDate: visitDate!, userId } }));
+    },
+
+    async createVisitCompleting(userId, data, completesVisitId) {
+      const { visitDate, ...rest } = toData(data);
+      const row = await prisma.$transaction(async (tx) => {
+        const { count } = await tx.healthVisit.updateMany({
+          where: { id: completesVisitId, userId },
+          data: { nextDone: true },
+        });
+        if (count === 0) return null;
+        return tx.healthVisit.create({ data: { ...rest, specialty: data.specialty, visitDate: visitDate!, userId } });
+      });
+      return row ? fromRow(row) : null;
     },
 
     async updateVisit(userId, id, changes) {

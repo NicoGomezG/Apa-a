@@ -20,6 +20,9 @@ import { AuthService } from '../../core/auth/auth.service';
         <section class="apana-card p-4">
           <h1 class="h4 mb-3">Ingresa a tu cuenta</h1>
 
+          @if (sesion() === 'expirada') {
+            <div class="alert alert-info" role="status">Tu sesión expiró. Vuelve a ingresar para seguir donde estabas.</div>
+          }
           @if (cuenta() === 'eliminada') {
             <div class="alert alert-success" role="status">Eliminamos tu cuenta y tus datos.</div>
           }
@@ -65,6 +68,8 @@ export class Login {
 
   readonly volver = input<string>();
   readonly cuenta = input<string>();
+  /** 'expirada' cuando la API respondió 401 (ver authInterceptor). */
+  readonly sesion = input<string>();
 
   protected readonly googleEnabled = environment.googleAuthEnabled;
   protected email = '';
@@ -73,7 +78,7 @@ export class Login {
   protected readonly error = signal<string | null>(null);
 
   protected async submit(): Promise<void> {
-    if (!this.email || !this.password) {
+    if (!this.email.trim() || !this.password) {
       this.error.set('Ingresa tu correo y tu contraseña.');
       return;
     }

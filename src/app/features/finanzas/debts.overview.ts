@@ -109,3 +109,63 @@ export function balancesByContact(overview: DebtsOverview): Map<string, PersonBa
   );
 }
 
+/** Una opción del selector de persona al anotar una deuda. `value` = `personKey`. */
+export interface PersonOption {
+  value: string;
+  name: string;
+  contactId: string | null;
+  /** Lo pendiente con esta persona en el sentido elegido (en pesos). */
+  pendingClp: bigint;
+}
+
+export interface PersonChoices {
+  /** Quienes ya te deben (o a quienes ya les debes), de más a menos. */
+  current: PersonOption[];
+  /** Otras personas de tus deudas y gastos compartidos (saldadas o en el otro sentido). */
+  history: PersonOption[];
+  /** Contactos con los que todavía no hay deudas. */
+  contacts: PersonOption[];
+}
+
+/** Arma el selector de persona: primero quienes ya están en tus deudas, después el resto de tus contactos. */
+export function personChoices(
+  overview: DebtsOverview,
+  contacts: { id: string; name: string }[],
+  direction: DebtDirection,
+): PersonChoices {
+  const contactNames = new Map(contacts.map((contact) => [contact.id, contact.name]));
+  const known = new Map<string, PersonOption & { pending: boolean }>();
+  const all = [
+    ...overview.debts.map((debt) => ({ ...debt, pending: debt.status === 'pending', clp: debt.pendingClp ?? null })),
+    ...overview.groups.map((item) => ({ ...item, pending: item.status === 'pending', clp: item.pendingClp })),
+  ];
+  for (const item of all) {
+    const value = personKey(item.contactId, item.personName);
+    const option = known.get(value) ?? {
+      value,
+      name: (item.contactId && contactNames.get(item.contactId)) || item.personName,
+      contactId: item.contactId,
+      pendingClp: 0n,
+      pending: false,
+    };
+    if (item.pending && item.direction === direction) {
+      option.pending = true;
+      if (item.clp !== null) option.pendingClp += BigInt(item.clp);
+    }
+    known.set(value, option);
+  }
+  const byName = (a: PersonOption, b: PersonOption) => a.name.localeCompare(b.name, 'es');
+  const strip = ({ pending: _pending, ...option }: PersonOption & { pending: boolean }): PersonOption => option;
+  const list = [...known.values()];
+  return {
+    current: list
+      .filter((option) => option.pending)
+      .sort((a, b) => (b.pendingClp > a.pendingClp ? 1 : b.pendingClp < a.pendingClp ? -1 : byName(a, b)))
+      .map(strip),
+    history: list.filter((option) => !option.pending).sort(byName).map(strip),
+    contacts: contacts
+      .filter((contact) => !known.has(contact.id))
+      .map((contact) => ({ value: contact.id, name: contact.name, contactId: contact.id, pendingClp: 0n }))
+      .sort(byName),
+  };
+}

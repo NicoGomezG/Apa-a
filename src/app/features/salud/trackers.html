@@ -1,8 +1,19 @@
 @if (status(); as s) {
+  @if (!s.trackerId) {
   <div class="alert py-2" [class.alert-success]="s.kind === 'success'" [class.alert-danger]="s.kind === 'error'" role="status">
     {{ s.message }}
   </div>
+  }
 }
+
+<ng-template #cardStatus let-id>
+  @if (status(); as s) {
+    @if (s.trackerId === id) {
+      <div class="alert py-2 mt-2 mb-0 small w-100" [class.alert-success]="s.kind === 'success'" [class.alert-danger]="s.kind === 'error'"
+           role="status">{{ s.message }}</div>
+    }
+  }
+</ng-template>
 
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <p class="mb-0">
@@ -55,13 +66,16 @@
                  [(ngModel)]="draft.everyDays" required />
         </div>
         <div class="col-6 col-md-3">
-          <label class="form-label" for="trackerStart">{{ editingId() ? 'Desde' : 'Último cambio' }}</label>
+          <label class="form-label" for="trackerStart">Desde (primer cambio)</label>
           <input id="trackerStart" name="startDate" type="date" class="form-control" [(ngModel)]="draft.startDate" required />
         </div>
-        @if (draft.startDate && draft.everyDays && draft.everyDays > 0 && !editingId()) {
+        @if (editingLastChange(); as last) {
+          <div class="col-12 form-text mt-1">Se cuenta desde tu último cambio: {{ formatDay(last) }}.</div>
+        }
+        @if (previewNextChange(); as next) {
           <div class="col-12 form-text mt-1">
             <i class="fa-solid fa-calendar-check accent me-1" aria-hidden="true"></i>Próximo cambio:
-            <strong>{{ formatDay(draft.startDate) }}</strong> + {{ draft.everyDays }} días
+            <strong>{{ formatDay(next) }}</strong>
           </div>
         }
       } @else {
@@ -72,7 +86,8 @@
         </div>
         <div class="col-6 col-md-3">
           <label class="form-label" for="startDate">Desde</label>
-          <input id="startDate" name="startDate" type="date" class="form-control" [(ngModel)]="draft.startDate" required />
+          <input id="startDate" name="startDate" type="date" class="form-control" [ngModel]="draft.startDate"
+                 (ngModelChange)="changeStart($event)" required />
         </div>
         <div class="col-6 col-md-3">
           <label class="form-label" for="startTime">Primera toma</label>
@@ -182,7 +197,7 @@
                   <ul class="list-unstyled doses mt-2 mb-0">
                     @for (dose of item.doses; track dose.number) {
                       <li class="dose" [class]="'dose-' + dose.status">
-                        <span class="time">{{ dose.time }}</span>
+                        <span class="time">{{ doseLabel(dose, today(), false) }}</span>
                         @switch (dose.status) {
                           @case ('taken') {
                             <span class="state"><i class="fa-solid fa-circle-check text-success me-1" aria-hidden="true"></i>Tomada</span>
@@ -194,17 +209,22 @@
                             <button type="button" class="btn btn-sm btn-link p-0 ms-auto" (click)="undo(item.tracker, dose.event!.id)"
                                     [disabled]="busy()">Deshacer</button>
                           }
-                          @default {
-                            <span class="state">{{ dose.status === 'due' ? 'Por tomar' : 'Más tarde' }}</span>
+                          @case ('due') {
+                            <span class="state">Por tomar</span>
                             <span class="ms-auto d-flex gap-2">
-                              <button type="button" class="btn btn-sm" [class.btn-primary]="dose.status === 'due'"
-                                      [class.btn-outline-primary]="dose.status !== 'due'"
-                                      (click)="markDose(item.tracker, dose, 'taken')" [disabled]="busy()">
+                              <button type="button" class="btn btn-sm btn-primary" (click)="markDose(item.tracker, dose, 'taken')"
+                                      [disabled]="busy()">
                                 <i class="fa-solid fa-check me-1" aria-hidden="true"></i>Tomada
                               </button>
                               <button type="button" class="btn btn-sm btn-outline-primary" (click)="markDose(item.tracker, dose, 'skipped')"
                                       [disabled]="busy()">Omitir</button>
                             </span>
+                          }
+                          @default {
+                            <!-- Una toma futura no se puede marcar como tomada; sí omitir por adelantado. -->
+                            <span class="state">Más tarde</span>
+                            <button type="button" class="btn btn-sm btn-outline-primary ms-auto"
+                                    (click)="markDose(item.tracker, dose, 'skipped')" [disabled]="busy()">Omitir</button>
                           }
                         }
                       </li>
@@ -212,6 +232,7 @@
                   </ul>
                 }
 
+                <ng-container *ngTemplateOutlet="cardStatus; context: { $implicit: item.tracker.id }" />
                 @if (item.tracker.notes) {
                   <p class="small notes mt-2 mb-0">{{ item.tracker.notes }}</p>
                 }
@@ -242,6 +263,7 @@
             <ul class="list-unstyled mb-0 mt-2 d-grid gap-2">
               @for (item of finishedMedications(); track item.tracker.id) {
                 <li class="d-flex flex-wrap align-items-center gap-2 small">
+                  <ng-container *ngTemplateOutlet="cardStatus; context: { $implicit: item.tracker.id }" />
                   <span class="fw-semibold">{{ item.tracker.name }}</span>
                   <span>{{ formatDay(item.tracker.startDate) }} – {{ formatDay(item.tracker.endDate!) }}</span>
                   <span class="ms-auto d-flex gap-2">
@@ -317,6 +339,7 @@
                   </div>
                 }
 
+                <ng-container *ngTemplateOutlet="cardStatus; context: { $implicit: item.tracker.id }" />
                 <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small">
                   @if (item.view.lastChange; as last) {
                     <span>Último cambio: {{ formatDay(last.day!) }}</span>

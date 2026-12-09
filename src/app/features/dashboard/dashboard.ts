@@ -9,30 +9,9 @@ import { FinanceService } from '../finanzas/finance.service';
 import { PeopleService } from '../personas/people.service';
 import { ProfileService } from '../../core/profile/profile.service';
 import { EmptyState } from '../../shared/ui/empty-state';
-import { daysBetween, pendingControls, relativeDays, SOON_DAYS } from '../salud/salud.models';
 import { HealthService } from '../salud/salud.service';
-import {
-  dosesOn,
-  type HealthTracker,
-  localNow,
-  medicationPhase,
-  nextDose,
-  REPLACEMENT_SOON_DAYS,
-  replacementIcon,
-  replacementView,
-} from '../salud/trackers.models';
-
-/** Lo próximo de Salud para Inicio: tomas de hoy, recambios que tocan y controles cercanos. */
-export interface HealthHighlight {
-  key: string;
-  icon: string;
-  label: string;
-  detail: string;
-  /** Rojo: toma por marcar, recambio que toca o atrasado. */
-  urgent: boolean;
-  /** Para ordenar: minutos de reloj hasta el momento (negativo = ya pasó). */
-  order: number;
-}
+import { localNow } from '../salud/trackers.models';
+import { type HealthHighlight, healthHighlights, mainHealthTab } from './health-highlights';
 
 interface DashboardSection {
   key: string;
@@ -60,7 +39,7 @@ const SECTIONS: DashboardSection[] = [
     icon: 'fa-calendar-days',
     path: '/agenda',
     emptyTitle: 'Nada agendado',
-    emptyDescription: 'Tus citas y recordatorios de todos los módulos aparecerán aquí.',
+    emptyDescription: 'Aquí verás el próximo feriado; en la Agenda, tus pagos, cumpleaños y controles de salud día a día.',
   },
   {
     key: 'personas',
@@ -117,6 +96,8 @@ export class Dashboard {
   protected readonly upcomingPayments = signal<UpcomingPayment[]>([]);
   /** Lo próximo de Salud (máximo 5). Si falla, queda el estado vacío. */
   protected readonly healthItems = signal<HealthHighlight[]>([]);
+  /** "Ver salud" lleva a la pestaña de lo más urgente. */
+  protected readonly healthTab = computed(() => mainHealthTab(this.healthItems()));
 
   constructor() {
     this.finance
@@ -128,23 +109,9 @@ export class Dashboard {
       .then((people) => this.birthdays.set(upcomingBirthdays(people, todayIn(this.profile.timezone(), this.now), 30).slice(0, 5)))
       .catch(() => this.birthdays.set([]));
     Promise.all([this.health.trackers(), this.health.visits()])
-      .then(([trackers, visits]) => {
-        const now = localNow(this.profile.timezone(), this.now);
-        const items = [...trackerHighlights(trackers, now)];
-        for (const visit of pendingControls(visits)) {
-          const days = daysBetween(now.day, visit.nextDate);
-          if (days > SOON_DAYS) continue;
-          items.push({
-            key: visit.id,
-            icon: 'fa-calendar-check',
-            label: `Control de ${visit.specialty}`,
-            detail: `${formatDay(visit.nextDate)} · ${relativeDays(days)}`,
-            urgent: days < 0,
-            order: days * 1440,
-          });
-        }
-        this.healthItems.set(items.sort((a, b) => a.order - b.order).slice(0, 5));
-      })
+      .then(([trackers, visits]) =>
+        this.healthItems.set(healthHighlights(trackers, visits, localNow(this.profile.timezone(), this.now))),
+      )
       .catch(() => this.healthItems.set([]));
   }
 
@@ -165,52 +132,3 @@ export class Dashboard {
     ];
   });
 }
-
-function trackerHighlights(trackers: HealthTracker[], now: { day: string; minute: number }): HealthHighlight[] {
-  const items: HealthHighlight[] = [];
-  const nowClock = now.minute;
-  for (const tracker of trackers) {
-    if (tracker.kind === 'medication') {
-      if (medicationPhase(tracker, now.day) === 'finished') continue;
-      const due = dosesOn(tracker, now.day, now).filter((dose) => dose.status === 'due');
-      if (due.length > 0) {
-        const times = due.map((dose) => dose.time).join(', ');
-        items.push({
-          key: tracker.id,
-          icon: 'fa-pills',
-          label: tracker.name,
-          detail: `Por marcar: ${times}`,
-          urgent: true,
-          order: -1,
-        });
-        continue;
-      }
-      const next = nextDose(tracker, now);
-      if (!next) continue;
-      const minutes = daysBetween(now.day, next.day) * 1440 + timeToMinutes(next.time) - nowClock;
-      if (minutes > 1440) continue;
-      items.push({
-        key: tracker.id,
-        icon: 'fa-pills',
-        label: tracker.name,
-        detail: next.day === now.day ? `Hoy a las ${next.time}` : `Mañana a las ${next.time}`,
-        urgent: false,
-        order: minutes,
-      });
-    } else {
-      const view = replacementView(tracker, now.day);
-      if (view.status === 'notStarted' || view.daysLeft > REPLACEMENT_SOON_DAYS) continue;
-      items.push({
-        key: tracker.id,
-        icon: replacementIcon(tracker.name),
-        label: tracker.name,
-        detail: view.daysLeft === 0 ? 'Toca cambiarlos hoy' : view.daysLeft < 0 ? `Cambio atrasado (${relativeDays(view.daysLeft)})` : `Cambiar ${relativeDays(view.daysLeft)}`,
-        urgent: view.daysLeft <= 0,
-        order: view.daysLeft * 1440,
-      });
-    }
-  }
-  return items;
-}
-
-const timeToMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));

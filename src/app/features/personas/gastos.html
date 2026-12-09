@@ -34,8 +34,8 @@
             <span class="chip">
               @if (person.friendId) { <i class="fa-solid fa-handshake" aria-hidden="true" title="Amigo en Apaña"></i> }
               @else if (person.contactId) { <i class="fa-solid fa-address-book" aria-hidden="true"></i> }
-              {{ person.name }}
-              <button type="button" (click)="removePending($index)" [attr.aria-label]="'Quitar a ' + person.name">
+              {{ person.label }}
+              <button type="button" (click)="removePending($index)" [attr.aria-label]="'Quitar a ' + person.label">
                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>
               </button>
             </span>
@@ -49,7 +49,7 @@
                 <select id="gFriend" name="friend" class="form-select" [(ngModel)]="friendChoice">
                   <option value="">Elegir a un amigo de Apaña…</option>
                   @for (friend of availableFriends(); track friend.userId) {
-                    <option [value]="friend.userId">{{ friendName(friend) }}</option>
+                    <option [value]="friend.userId">{{ friendOptionLabel(friend) }}</option>
                   }
                 </select>
                 <button type="button" class="btn btn-outline-primary" (click)="addFriend()" [disabled]="!friendChoice">Agregar</button>
@@ -63,7 +63,7 @@
                 <select id="gContact" name="contact" class="form-select" [(ngModel)]="contactChoice">
                   <option value="">Elegir de tus contactos…</option>
                   @for (contact of availableContacts(); track contact.id) {
-                    <option [value]="contact.id">{{ contact.name }}@if (contact.nickname) { ({{ contact.nickname }})}</option>
+                    <option [value]="contact.id">{{ contactOptionLabel(contact) }}</option>
                   }
                 </select>
                 <button type="button" class="btn btn-outline-primary" (click)="addContact()" [disabled]="!contactChoice">Agregar</button>
@@ -87,7 +87,7 @@
             </div>
           </div>
         </div>
-        <div class="form-text">No necesitan estar en Apaña: basta con el nombre. Tus amigos de Apaña verán el grupo y podrán avisarte cuando te paguen.</div>
+        <div class="form-text">No necesitan estar en Apaña: basta con el nombre. Tus amigos de Apaña verán el grupo (con su nombre, no tu apodo) y podrán avisarte cuando te paguen.</div>
       </div>
 
       <div class="col-12 d-flex gap-2">
@@ -139,8 +139,11 @@
       }
     </div>
   </section>
-  @if (groups().length > 0) {
+  @if (!loading()) {
     <h2 class="h6 fw-bold mb-2">Tus grupos</h2>
+    @if (groups().length === 0 && !formOpen()) {
+      <p>Aún no creas grupos. Toca «Nuevo grupo» para dividir una salida.</p>
+    }
   }
 }
 

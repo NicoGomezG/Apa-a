@@ -93,7 +93,8 @@ describe('cuentas fijas', () => {
 
     const list = (await call(ALICE, 'GET', '/bills')).json();
     expect(list.month).toBe('2026-11');
-    expect(list.totals).toEqual({ expected: '55990', paid: '0', pending: '55990' });
+    expect(list.totals).toEqual({ expected: '55990', paid: '0', pending: '55990', converted: '0' });
+    expect(list.excluded).toEqual([]);
     expect(list.bills.map((item: { name: string; status: string; dueDate: string }) => [item.name, item.status, item.dueDate])).toEqual([
       ['Luz', 'overdue', '2026-11-20'],
       ['Internet', 'pending', '2026-11-30'],
@@ -129,7 +130,7 @@ describe('cuentas fijas', () => {
     expect(fixed.json().estimate).toBe('28500');
 
     const totals = (await call(ALICE, 'GET', '/bills')).json().totals;
-    expect(totals).toEqual({ expected: '28500', paid: '28500', pending: '0' });
+    expect(totals).toEqual({ expected: '28500', paid: '28500', pending: '0', converted: '0' });
 
     expect((await call(ALICE, 'PUT', `/bills/${light.id}/payments/2026-10`, { amount: '1', paidOn: '2026-10-01' })).statusCode).toBe(400);
     expect((await call(ALICE, 'DELETE', `/bills/${light.id}/payments/2026-11`)).json()).toMatchObject({ status: 'overdue', payment: null });
@@ -188,6 +189,26 @@ describe('cuentas fijas', () => {
     // Una cuenta pausada no suma.
     await call(ALICE, 'PATCH', `/bills/${light.id}`, { active: false });
     expect((await call(ALICE, 'GET', '/summary')).json().base[0].bills).toBe('0');
+  });
+
+  it('cuentas en USD suman convertidas al dólar observado; sin tipo de cambio (EUR) quedan fuera y se informan', async () => {
+    await createBill(ALICE); // 30.000 CLP
+    await createBill(ALICE, { name: 'Hosting', kind: 'otra', amount: '1000', currency: 'USD', dueDay: 25 }); // US$10 × 950
+    await createBill(ALICE, { name: 'Arriendo bodega', kind: 'otra', amount: '2000', currency: 'EUR', dueDay: 25 });
+
+    const list = (await call(ALICE, 'GET', '/bills')).json();
+    expect(list.totals).toEqual({ expected: '39500', paid: '0', pending: '39500', converted: '9500' });
+    expect(list.excluded).toEqual([{ currency: 'EUR', count: 1 }]);
+
+    const summary = (await call(ALICE, 'GET', '/summary')).json();
+    expect(summary.base[0]).toMatchObject({ bills: '39500', total: '39500' });
+    expect(summary.foreignBills).toEqual(
+      expect.arrayContaining([
+        { currency: 'USD', amount: '1000', converted: '9500', rate: { micros: '950000000', date: '2026-11-25' } },
+        { currency: 'EUR', amount: '2000', converted: null, rate: null },
+      ]),
+    );
+    expect(summary.foreignBills).toHaveLength(2);
   });
 
   it('se exporta y se borra con la cuenta', async () => {

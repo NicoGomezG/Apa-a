@@ -78,7 +78,7 @@ const normalize = (value: string) =>
                   <i class="fa-solid fa-xmark me-1" aria-hidden="true"></i>Anular
                 </button>
               </div>
-              <div class="small mt-1">Vence el {{ formatDay(invite.expiresAt.slice(0, 10)) }}</div>
+              <div class="small mt-1">Vence el {{ formatDay(localDay(invite.expiresAt)) }}</div>
               @if (qrFor() === invite.id) {
                 <div class="qr-panel mt-2" [id]="'qr-' + invite.id">
                   @if (qrImage(); as image) {
@@ -179,7 +179,7 @@ const normalize = (value: string) =>
                         <dt>Teléfono</dt>
                         <dd>{{ row.friend.phone ?? 'No lo comparte' }}</dd>
                         <dt>Amigos desde</dt>
-                        <dd>{{ formatDay(row.friend.since.slice(0, 10)) }}</dd>
+                        <dd>{{ formatDay(localDay(row.friend.since)) }}</dd>
                       </dl>
 
                       <form class="d-grid gap-1" (ngSubmit)="saveNickname(row.friend)">
@@ -453,6 +453,11 @@ export class PersonasAmigos {
     }
   }
 
+  /** Día (AAAA-MM-DD) de un instante en tu zona horaria (no en UTC). */
+  protected localDay(iso: string): string {
+    return todayIn(this.profile.timezone(), new Date(iso));
+  }
+
   protected initial(friend: Friend): string {
     return friendName(friend).charAt(0).toUpperCase();
   }
@@ -541,8 +546,9 @@ export class PersonasAmigos {
 
   protected async link(friend: Friend, contactId: string | null): Promise<void> {
     await this.run(async () => {
-      const updated = await this.people.linkFriendContact(friend.userId, contactId);
-      this.friends.update((list) => list.map((item) => (item.userId === friend.userId ? updated : item)));
+      await this.people.linkFriendContact(friend.userId, contactId);
+      // Si ese contacto estaba enlazado a otro amigo, el servidor lo movió: recargar a todos.
+      this.friends.set(await this.people.friends());
     });
   }
 

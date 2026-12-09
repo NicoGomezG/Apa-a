@@ -10,8 +10,8 @@ import { EmptyState } from '../../shared/ui/empty-state';
 import type { Contact } from '../personas/people.models';
 import { PeopleService } from '../personas/people.service';
 import { addMonths } from '../salud/salud.models';
-import { clpTotals, personBalances } from './debts.overview';
-import { CURRENCIES, type Debt, type DebtDirection, type DebtPayload, type GroupDebt } from './finance.models';
+import { clpTotals, personBalances, personChoices, personKey } from './debts.overview';
+import { amountError, CURRENCIES, DECIMALS_HINT, hasDecimals, type Debt, type DebtDirection, type DebtPayload, type GroupDebt } from './finance.models';
 import { FinanceService } from './finance.service';
 
 type Status = { kind: 'success' | 'error'; message: string } | null;
@@ -113,6 +113,21 @@ export function planProgress(debt: Pick<Debt, 'schedule'>, today: string): PlanP
   return { total: debt.schedule.length, paidCount, next, overdue };
 }
 
+/** Días sin pago en rojo: sin plan, desde `lateAfter` días; con plan de cuotas, nunca (se marcan las cuotas atrasadas). */
+export function isLateRow(row: { days: number | null; plan: PlanProgress | null }, lateAfter: number): boolean {
+  if (row.plan) return false;
+  return row.days !== null && row.days >= lateAfter;
+}
+
+/**
+ * Cuerpo del PATCH al editar: sin sentido ni moneda (no se cambian) y, si hay contacto, sin
+ * `personName` (el servidor usa el nombre del contacto).
+ */
+export function debtUpdateBody(payload: DebtPayload): Partial<Omit<DebtPayload, 'direction' | 'currency'>> {
+  const { direction: _direction, currency: _currency, paidInstallments: _paid, personName, ...rest } = payload;
+  return payload.contactId ? rest : { ...rest, personName };
+}
+
 export function quotasLabel(count: number): string {
   return count === 1 ? '1 cuota' : `${count} cuotas`;
 }
@@ -197,6 +212,8 @@ export class FinanzasDeudas {
   protected readonly daysLabel = daysLabel;
   protected readonly quotasLabel = quotasLabel;
   protected readonly toBigInt = (value: string) => BigInt(value);
+  protected readonly decimalsHint = DECIMALS_HINT;
+  protected readonly hasDecimals = hasDecimals;
   /** Desde cuántos días sin pago se marca en rojo. */
   protected readonly lateAfter = 30;
 
@@ -213,6 +230,8 @@ export class FinanzasDeudas {
   protected readonly editingId = signal<string | null>(null);
   protected readonly expandedId = signal<string | null>(null);
   protected readonly confirmDelete = signal<string | null>(null);
+  /** Abono que se está por borrar (pide confirmación). */
+  protected readonly confirmPayment = signal<string | null>(null);
 
   protected draft: Draft = this.emptyDraft('owed_to_me');
   protected paymentDraft = { amount: '', date: '' };
@@ -225,6 +244,19 @@ export class FinanzasDeudas {
   /** Saldo neto con cada persona (en pesos). */
   protected readonly people = computed(() => personBalances({ debts: this.debts(), groups: this.groupDebts() }));
   protected readonly showPeople = signal(false);
+  /** Selector de persona del formulario, según el sentido: quienes ya están en tus deudas, luego tus contactos. */
+  protected readonly choices = computed(() => {
+    const overview = { debts: this.debts(), groups: this.groupDebts() };
+    return {
+      owed_to_me: personChoices(overview, this.contacts(), 'owed_to_me'),
+      i_owe: personChoices(overview, this.contacts(), 'i_owe'),
+    };
+  });
+  /** Hay a quién elegir (si no, solo se escribe el nombre). */
+  protected readonly hasChoices = computed(() => {
+    const { current, history, contacts } = this.choices().owed_to_me;
+    return current.length + history.length + contacts.length > 0;
+  });
 
   /** Deudas de gastos compartidos del lado visible; las saldadas solo con «Ver pagadas». */
   protected readonly groupRows = computed(() =>
@@ -370,16 +402,28 @@ export class FinanzasDeudas {
   protected openNew(): void {
     this.editingId.set(null);
     this.draft = this.emptyDraft(this.view());
-    if (this.contacts().length > 0) this.draft.person = '';
+    if (this.hasChoices()) this.draft.person = '';
     this.formOpen.set(true);
+    this.scrollToForm();
+  }
+
+  /** En celular el formulario queda arriba, fuera de la vista: lo trae. */
+  private scrollToForm(): void {
+    setTimeout(() => document.getElementById('form-deuda-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+
+  /** "Anotar" desde la lista por persona: el formulario parte con esa persona elegida. */
+  protected openNewFor(key: string): void {
+    this.openNew();
+    this.draft.person = key;
   }
 
   protected edit(debt: Debt): void {
     this.editingId.set(debt.id);
     this.draft = {
       direction: debt.direction,
-      person: debt.contactId ?? OTHER,
-      personName: debt.contactId ? '' : debt.personName,
+      person: personKey(debt.contactId, debt.personName),
+      personName: '',
       description: debt.description ?? '',
       amount: moneyToInput(debt.amount, debt.currency),
       currency: debt.currency,
@@ -391,6 +435,7 @@ export class FinanzasDeudas {
       firstDueDate: debt.firstDueDate ?? '',
     };
     this.formOpen.set(true);
+    this.scrollToForm();
   }
 
   protected closeForm(): void {
@@ -402,11 +447,10 @@ export class FinanzasDeudas {
     const draft = this.draft;
     const typed = parseMoneyInput(draft.amount, draft.currency);
     if (typed === null || typed <= 0n) {
-      this.status.set({ kind: 'error', message: 'Revisa el monto.' });
+      this.status.set({ kind: 'error', message: amountError(draft.currency, 'Revisa el monto.') });
       return;
     }
-    const contactId = draft.person && draft.person !== OTHER ? draft.person : null;
-    const personName = contactId ? null : draft.personName.trim() || null;
+    const { contactId, personName } = this.chosenPerson();
     if (!contactId && !personName) {
       this.status.set({ kind: 'error', message: 'Elige un contacto o escribe el nombre de la persona.' });
       return;
@@ -446,14 +490,23 @@ export class FinanzasDeudas {
     const id = this.editingId();
     const ok = await this.run(async () => {
       if (id) {
-        const { direction: _direction, currency: _currency, ...changes } = payload;
-        this.replace(await this.finance.updateDebt(id, changes));
+        this.replace(await this.finance.updateDebt(id, debtUpdateBody(payload)));
       } else {
         this.replace(await this.finance.createDebt(payload));
         this.view.set(payload.direction);
       }
     }, id ? 'Guardamos los cambios.' : 'Anotamos la deuda.');
     if (ok) this.closeForm();
+  }
+
+  /** Contacto o nombre según lo elegido en el selector (o lo escrito para una persona nueva). */
+  private chosenPerson(): { contactId: string | null; personName: string | null } {
+    const choice = this.draft.person;
+    if (!choice || choice === OTHER) return { contactId: null, personName: this.draft.personName.trim() || null };
+    const { current, history, contacts } = this.choices()[this.draft.direction];
+    const option = [...current, ...history, ...contacts].find((item) => item.value === choice);
+    if (!option) return { contactId: null, personName: null };
+    return option.contactId ? { contactId: option.contactId, personName: null } : { contactId: null, personName: option.name };
   }
 
   protected async remove(debt: Debt): Promise<void> {
@@ -494,7 +547,7 @@ export class FinanzasDeudas {
   protected async addPayment(debt: Debt): Promise<void> {
     const amount = parseMoneyInput(this.paymentDraft.amount, debt.currency);
     if (amount === null || amount <= 0n) {
-      this.status.set({ kind: 'error', message: 'Revisa el monto del pago.' });
+      this.status.set({ kind: 'error', message: amountError(debt.currency, 'Revisa el monto del pago.') });
       return;
     }
     const full = amount === BigInt(debt.pending);
@@ -510,10 +563,14 @@ export class FinanzasDeudas {
   }
 
   protected async removePayment(debt: Debt, paymentId: string): Promise<void> {
-    await this.run(async () => this.replace(await this.finance.deleteDebtPayment(debt.id, paymentId)), 'Borramos el abono.');
+    await this.run(async () => {
+      this.replace(await this.finance.deleteDebtPayment(debt.id, paymentId));
+      this.confirmPayment.set(null);
+    }, 'Borramos el abono.');
   }
 
-  protected isLate(days: number | null): boolean {
-    return days !== null && days >= this.lateAfter;
+  /** Rojo por días sin pago solo sin plan de cuotas: con plan, lo atrasado son las cuotas vencidas. */
+  protected isLate(row: { days: number | null; plan: PlanProgress | null }): boolean {
+    return isLateRow(row, this.lateAfter);
   }
 }

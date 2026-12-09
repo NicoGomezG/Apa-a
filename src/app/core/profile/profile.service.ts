@@ -2,7 +2,9 @@ import { HttpClient } from '@angular/common/http';
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment.generated';
+import { AuthService } from '../auth/auth.service';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '../format/format';
+import { withJsonErrorBody } from '../http-errors';
 
 export interface Preferences {
   timezone: string;
@@ -37,6 +39,11 @@ export class ProfileService {
   readonly currency = computed(() => this.meState()?.preferences.currency ?? DEFAULT_CURRENCY);
   readonly firstName = computed(() => this.meState()?.displayName?.split(' ')[0] ?? null);
 
+  constructor() {
+    // Al cerrar la sesión (por cualquier motivo) no deben quedar datos de la persona en memoria.
+    inject(AuthService).onSignedOut(() => this.clear());
+  }
+
   async load(): Promise<Me> {
     const me = await firstValueFrom(this.http.get<Me>(`${this.api}/me`));
     this.meState.set(me);
@@ -58,13 +65,22 @@ export class ProfileService {
   }
 
   async downloadExport(): Promise<void> {
-    const blob = await firstValueFrom(this.http.get(`${this.api}/me/export`, { responseType: 'blob' }));
+    let blob: Blob;
+    try {
+      blob = await firstValueFrom(this.http.get(`${this.api}/me/export`, { responseType: 'blob' }));
+    } catch (error) {
+      throw await withJsonErrorBody(error);
+    }
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.download = 'apana-mis-datos.json';
+    // Safari necesita el enlace en el documento y la URL viva un rato tras el clic.
+    link.style.display = 'none';
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async deleteAccount(): Promise<void> {

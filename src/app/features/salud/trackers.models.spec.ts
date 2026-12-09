@@ -7,9 +7,13 @@ import {
   everyHoursLabel,
   type HealthTracker,
   type HealthTrackerEvent,
+  doseLabel,
   localNow,
   medicationPhase,
   nextDose,
+  pendingDoses,
+  proposedFirstDose,
+  shiftEndDate,
   replacementView,
   treatmentDay,
 } from './trackers.models';
@@ -112,6 +116,53 @@ describe('medicamentos', () => {
     expect(everyHoursLabel(8)).toBe('Cada 8 horas');
     expect(everyHoursLabel(24)).toBe('Una vez al día');
     expect(everyHoursLabel(48)).toBe('Cada 2 días');
+  });
+});
+
+describe('tomas por marcar y próxima toma', () => {
+  it('las tomas sin marcar de las últimas 24 h siguen apareciendo después de medianoche', () => {
+    // Cada 8 h desde las 08:00: la de las 16:00 del día 2 quedó sin marcar; ahora es el 3 a las 01:00.
+    const med = medication({ events: [event({ kind: 'taken', doseNumber: 3 }), event({ kind: 'taken', doseNumber: 5 })] });
+    const pending = pendingDoses(med, { day: '2026-12-03', minute: 60 });
+    expect(pending.map((dose) => [dose.number, dose.day, dose.time])).toEqual([[4, '2026-12-02', '16:00']]);
+    expect(doseLabel(pending[0]!, '2026-12-03')).toBe('Ayer 16:00');
+    // Pasadas las 24 h ya no.
+    expect(pendingDoses(med, { day: '2026-12-03', minute: 16 * 60 + 1 }).map((dose) => dose.number)).toEqual([6, 7]);
+  });
+
+  it('la última toma de un tratamiento terminado se puede marcar dentro de 24 h', () => {
+    const med = medication(); // última: 7 dic 16:00 (n.º 19)
+    expect(medicationPhase(med, '2026-12-08')).toBe('finished');
+    expect(pendingDoses(med, { day: '2026-12-08', minute: 7 * 60 }).map((dose) => dose.number)).toEqual([18, 19]);
+    expect(pendingDoses(med, { day: '2026-12-08', minute: 9 * 60 }).map((dose) => dose.number)).toEqual([19]);
+    expect(pendingDoses(med, { day: '2026-12-08', minute: 17 * 60 })).toEqual([]);
+  });
+
+  it('la próxima toma se salta las que ya se marcaron por adelantado', () => {
+    const med = medication({ events: [event({ kind: 'skipped', doseNumber: 1 })] });
+    expect(nextDose(med, { day: '2026-12-01', minute: 9 * 60 })).toMatchObject({ number: 2, day: '2026-12-02', time: '00:00' });
+    const allMarked = medication({ events: [event({ kind: 'skipped', doseNumber: 19 })] });
+    expect(nextDose(allMarked, { day: '2026-12-07', minute: 9 * 60 })).toBeNull();
+  });
+
+  it('etiqueta la toma con el día', () => {
+    expect(doseLabel({ day: '2026-12-03', time: '08:00' }, '2026-12-03')).toBe('Hoy 08:00');
+    expect(doseLabel({ day: '2026-12-03', time: '08:00' }, '2026-12-03', false)).toBe('08:00');
+    expect(doseLabel({ day: '2026-12-04', time: '06:00' }, '2026-12-03')).toBe('Mañana 06:00');
+  });
+});
+
+describe('formulario de medicamento', () => {
+  it('propone la próxima hora en punto, o las 08:00 de mañana a las 23:xx', () => {
+    expect(proposedFirstDose({ day: '2026-12-01', minute: 14 * 60 + 20 })).toEqual({ startDate: '2026-12-01', startTime: '15:00' });
+    expect(proposedFirstDose({ day: '2026-12-01', minute: 22 * 60 + 59 })).toEqual({ startDate: '2026-12-01', startTime: '23:00' });
+    expect(proposedFirstDose({ day: '2026-12-31', minute: 23 * 60 + 5 })).toEqual({ startDate: '2027-01-01', startTime: '08:00' });
+  });
+
+  it('mover "Desde" corre el término y mantiene la duración', () => {
+    expect(shiftEndDate('2026-12-01', '2026-12-07', '2026-12-03')).toBe('2026-12-09');
+    expect(shiftEndDate('2026-12-01', '', '2026-12-03')).toBe('');
+    expect(shiftEndDate('2026-12-05', '2026-12-01', '2026-12-03')).toBe('2026-12-01');
   });
 });
 

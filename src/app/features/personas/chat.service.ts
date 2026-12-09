@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment.generated';
+import { AuthService } from '../../core/auth/auth.service';
 
 export type ChatKind = 'friend' | 'group';
 
@@ -29,6 +30,8 @@ export interface ChatMessage {
 export interface ChatThreadPage {
   title: string | null;
   readOnly: boolean;
+  /** Grupo propio (true) o de un amigo (false). Siempre false en conversaciones de amigos. */
+  owned: boolean;
   hasMore: boolean;
   messages: ChatMessage[];
 }
@@ -46,6 +49,11 @@ export class ChatService {
   private readonly api = `${environment.apiUrl}/chats`;
 
   private readonly unreadState = signal(0);
+
+  constructor() {
+    // Al cerrar sesión (botón, 401, evento de Supabase o cuenta eliminada) no queda el contador de la cuenta anterior.
+    inject(AuthService).onSignedOut(() => this.clear());
+  }
   /** Mensajes sin leer en todas las conversaciones. */
   readonly unread = this.unreadState.asReadonly();
 

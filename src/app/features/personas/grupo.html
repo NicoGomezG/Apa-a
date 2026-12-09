@@ -20,6 +20,7 @@
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+      <app-group-export-buttons [data]="d" />
       @if (hasLinkedFriends()) {
         <a class="btn btn-outline-primary" [routerLink]="['/personas/mensajes/grupo', d.group.id]">
           <i class="fa-solid fa-comments me-1" aria-hidden="true"></i>Chat del grupo
@@ -242,11 +243,11 @@
         <h3 id="quien-debe" class="apana-section-title">
           <i class="fa-solid fa-scale-balanced" aria-hidden="true"></i>¿Quién le debe a quién?
         </h3>
-        @if (pendingSettlements().length > 0) {
+        @if (orphanPending().length > 0) {
           <div class="pending mb-3" role="region" aria-label="Pagos por confirmar">
             <p class="fw-semibold mb-2"><i class="fa-solid fa-hourglass-half me-1" aria-hidden="true"></i>Pagos por confirmar</p>
             <ul class="list-unstyled d-grid gap-2 mb-0">
-              @for (settlement of pendingSettlements(); track settlement.id) {
+              @for (settlement of orphanPending(); track settlement.id) {
                 <li class="d-flex flex-wrap align-items-center gap-2">
                   <span class="flex-grow-1">
                     {{ name(settlement.fromId) }} avisa que le pagó <strong>{{ settlement.amount | money: currency() }}</strong>
@@ -281,9 +282,40 @@
                     <span class="small"><i class="fa-solid fa-bell me-1" aria-hidden="true"></i>Recordado</span>
                   }
                 }
-                <button type="button" class="btn btn-sm btn-outline-primary" (click)="settle(transfer)" [disabled]="busy()">
-                  Registrar pago
-                </button>
+                @let reported = pendingFor(transfer);
+                @if (reported.length === 0 && settling() !== transferKey(transfer)) {
+                  <button type="button" class="btn btn-sm btn-outline-primary" (click)="startSettle(transfer)" [disabled]="busy()">
+                    Registrar pago
+                  </button>
+                }
+                @for (settlement of reported; track settlement.id) {
+                  <div class="pending w-100 d-flex flex-wrap align-items-center gap-2" role="group" aria-label="Pago por confirmar">
+                    <span class="flex-grow-1">
+                      <i class="fa-solid fa-hourglass-half me-1" aria-hidden="true"></i>{{ name(settlement.fromId) }} avisó que
+                      {{ participantsById().get(settlement.toId)?.isMe ? 'te pagó' : 'le pagó a ' + name(settlement.toId) }}
+                      <strong>{{ settlement.amount | money: currency() }}</strong> · {{ formatDay(settlement.date) }}
+                    </span>
+                    <button type="button" class="btn btn-sm btn-primary" (click)="confirmSettlement(settlement.id)" [disabled]="busy()">Confirmar</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" (click)="rejectSettlement(settlement.id)" [disabled]="busy()">Rechazar</button>
+                  </div>
+                }
+                @if (settling() === transferKey(transfer)) {
+                  <form class="row g-2 align-items-end w-100" (ngSubmit)="settle(transfer)">
+                    <div class="col-6">
+                      <label class="form-label small mb-1" [for]="'stA-' + transferKey(transfer)">Monto pagado</label>
+                      <input class="form-control form-control-sm" inputmode="numeric" name="settleAmount" [id]="'stA-' + transferKey(transfer)" [(ngModel)]="settleDraft.amount" />
+                    </div>
+                    <div class="col-6">
+                      <label class="form-label small mb-1" [for]="'stD-' + transferKey(transfer)">Fecha</label>
+                      <input class="form-control form-control-sm" type="date" name="settleDate" [id]="'stD-' + transferKey(transfer)" [(ngModel)]="settleDraft.date" />
+                    </div>
+                    <div class="col-12 d-flex flex-wrap gap-2">
+                      <button type="submit" class="btn btn-sm btn-primary" [disabled]="busy()">Guardar pago</button>
+                      <button type="button" class="btn btn-sm btn-outline-primary" (click)="settling.set(null)">Cancelar</button>
+                      <span class="small align-self-center">Si fue una parte, cambia el monto.</span>
+                    </div>
+                  </form>
+                }
               </li>
             }
           </ul>
@@ -334,20 +366,36 @@
               }
               {{ name(participant.id) }}
               @if (!participant.isMe) {
-                <button type="button" (click)="removeParticipant(participant.id)" [disabled]="busy()" [attr.aria-label]="'Quitar a ' + participant.name">
+                @let used = inUse().has(participant.id);
+                <button
+                  type="button"
+                  (click)="askRemoveParticipant(participant)"
+                  [disabled]="busy() || used"
+                  [attr.title]="used ? 'Tiene gastos o pagos en el grupo' : null"
+                  [attr.aria-label]="used ? name(participant.id) + ' tiene gastos o pagos en el grupo' : 'Quitar a ' + name(participant.id)"
+                >
                   <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                 </button>
               }
             </li>
           }
         </ul>
+        @if (confirmRemoveId() && participantsById().get(confirmRemoveId()!); as toRemove) {
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-3" role="alert">
+            <span class="flex-grow-1">¿Quitar a {{ name(toRemove.id) }}? Dejará de ver el grupo.</span>
+            <button type="button" class="btn btn-sm btn-danger" (click)="removeParticipant(toRemove.id)" [disabled]="busy()">Sí, quitar</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmRemoveId.set(null)">No</button>
+          </div>
+        }
         <form class="d-grid gap-2" (ngSubmit)="addParticipant()">
+          <span class="form-label d-block small fw-semibold mb-0">Agregar persona</span>
+          <p class="small mb-1">Elige un amigo de Apaña (verá el grupo), un contacto o escribe un nombre.</p>
           @if (availableFriends().length > 0) {
             <label class="visually-hidden" for="pFriend">Agregar a un amigo de Apaña</label>
             <select id="pFriend" name="friend" class="form-select form-select-sm" [(ngModel)]="friendChoice" [disabled]="!!contactChoice">
               <option value="">Elegir a un amigo de Apaña…</option>
               @for (friend of availableFriends(); track friend.userId) {
-                <option [value]="friend.userId">{{ friendName(friend) }}</option>
+                <option [value]="friend.userId">{{ friendOptionLabel(friend) }}</option>
               }
             </select>
           }
@@ -356,7 +404,7 @@
             <select id="pContact" name="contact" class="form-select form-select-sm" [(ngModel)]="contactChoice" [disabled]="!!friendChoice">
               <option value="">Elegir de tus contactos…</option>
               @for (contact of availableContacts(); track contact.id) {
-                <option [value]="contact.id">{{ contact.name }}</option>
+                <option [value]="contact.id">{{ contactOptionLabel(contact) }}</option>
               }
             </select>
           }
@@ -376,19 +424,35 @@
               <select id="lPerson" name="linkParticipant" class="form-select form-select-sm" [(ngModel)]="linkParticipantId">
                 <option value="">Persona del grupo…</option>
                 @for (participant of linkable(); track participant.id) {
-                  <option [value]="participant.id">{{ participant.name }}@if (participant.linkedUserId) { (enlazada)}</option>
+                  <option [value]="participant.id">{{ name(participant.id) }}@if (participant.linkedUserId) { (enlazada)}</option>
                 }
               </select>
-              <div class="input-group input-group-sm">
-                <label class="visually-hidden" for="lFriend">Amigo</label>
-                <select id="lFriend" name="linkFriend" class="form-select" [(ngModel)]="linkFriendId">
-                  <option value="">Ninguno (quitar enlace)</option>
-                  @for (friend of availableFriends(); track friend.userId) {
-                    <option [value]="friend.userId">{{ friendName(friend) }}</option>
-                  }
-                </select>
-                <button type="submit" class="btn btn-outline-primary" [disabled]="busy() || !linkParticipantId">Guardar</button>
-              </div>
+              @if (linkTarget(); as target) {
+                @if (target.linkedUserId) {
+                  <div class="d-flex flex-wrap align-items-center gap-2 small">
+                    <span class="flex-grow-1">
+                      <i class="fa-solid fa-handshake me-1" aria-hidden="true"></i>Enlazada con {{ linkedFriendLabel(target) }}: ve el grupo.
+                    </span>
+                    <button type="button" class="btn btn-sm btn-outline-danger" (click)="unlinkFriend()" [disabled]="busy()">Quitar enlace</button>
+                  </div>
+                } @else {
+                  <p class="small mb-0">Sin enlazar: no ve el grupo.</p>
+                }
+              }
+              @if (availableFriends().length > 0) {
+                <div class="input-group input-group-sm">
+                  <label class="visually-hidden" for="lFriend">Amigo</label>
+                  <select id="lFriend" name="linkFriend" class="form-select" [(ngModel)]="linkFriendId" required>
+                    <option value="" disabled>Elegir amigo…</option>
+                    @for (friend of availableFriends(); track friend.userId) {
+                      <option [value]="friend.userId">{{ friendOptionLabel(friend) }}</option>
+                    }
+                  </select>
+                  <button type="submit" class="btn btn-outline-primary" [disabled]="busy() || !linkParticipantId || !linkFriendId">
+                    {{ linkTarget()?.linkedUserId ? 'Cambiar' : 'Enlazar' }}
+                  </button>
+                </div>
+              }
             </div>
           </form>
         }
@@ -405,11 +469,29 @@
             <input id="shareUrl" class="form-control" readonly [value]="url" (focus)="$any($event.target).select()" />
             <button type="button" class="btn btn-primary" (click)="copyShare()">{{ copied() ? '¡Copiado!' : 'Copiar' }}</button>
           </div>
-          <div class="d-flex flex-wrap gap-2">
-            <button type="button" class="btn btn-sm btn-outline-primary" (click)="enableShare()" [disabled]="busy()">Crear uno nuevo</button>
-            <button type="button" class="btn btn-sm btn-outline-danger" (click)="disableShare()" [disabled]="busy()">Desactivar</button>
-          </div>
-          <p class="small mt-2 mb-0">Crear uno nuevo desactiva el anterior.</p>
+          @switch (confirmShare()) {
+            @case ('renew') {
+              <div class="d-flex flex-wrap align-items-center gap-2" role="alert">
+                <span class="flex-grow-1 small">¿Crear uno nuevo? El enlace que ya compartiste dejará de funcionar.</span>
+                <button type="button" class="btn btn-sm btn-primary" (click)="enableShare()" [disabled]="busy()">Sí, crear otro</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmShare.set(null)">No</button>
+              </div>
+            }
+            @case ('disable') {
+              <div class="d-flex flex-wrap align-items-center gap-2" role="alert">
+                <span class="flex-grow-1 small">¿Desactivar el enlace? Quienes lo tengan ya no podrán ver el grupo.</span>
+                <button type="button" class="btn btn-sm btn-danger" (click)="disableShare()" [disabled]="busy()">Sí, desactivar</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmShare.set(null)">No</button>
+              </div>
+            }
+            @default {
+              <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmShare.set('renew')" [disabled]="busy()">Crear uno nuevo</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" (click)="confirmShare.set('disable')" [disabled]="busy()">Desactivar</button>
+              </div>
+              <p class="small mt-2 mb-0">Crear uno nuevo desactiva el anterior.</p>
+            }
+          }
         } @else {
           <p class="small mb-2">Comparte un enlace de solo lectura para que cada uno vea cuánto debe, aunque no use Apaña.</p>
           <button type="button" class="btn btn-sm btn-outline-primary" (click)="enableShare()" [disabled]="busy()">Crear enlace</button>
@@ -446,7 +528,7 @@
               <div class="d-flex gap-2">
                 <button type="button" class="btn btn-sm btn-outline-primary" (click)="openEditExpense(expense)">Editar</button>
                 @if (confirmDelete() === expense.id) {
-                  <button type="button" class="btn btn-sm btn-danger" (click)="deleteExpense(expense)">Sí, eliminar</button>
+                  <button type="button" class="btn btn-sm btn-danger" (click)="deleteExpense(expense)" [disabled]="busy()">Sí, eliminar</button>
                   <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmDelete.set(null)">No</button>
                 } @else {
                   <button type="button" class="btn btn-sm btn-outline-danger" (click)="confirmDelete.set(expense.id)" aria-label="Eliminar gasto">

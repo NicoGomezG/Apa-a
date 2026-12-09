@@ -262,8 +262,10 @@
       </section>
 
       <div class="d-flex flex-wrap gap-2 align-items-center">
-        <button class="btn btn-primary" type="button" (click)="confirm()" [disabled]="step() === 'saving'">
-          {{ step() === 'saving' ? 'Importando…' : 'Importar ' + includedCount().movements + ' movimientos' + (includedCount().installments ? ' y ' + includedCount().installments + ' compras en cuotas' : '') }}
+        @let counts = includedCount();
+        @let nothing = counts.movements === 0 && counts.installments === 0 && !p.statement;
+        <button class="btn btn-primary" type="button" (click)="confirm()" [disabled]="step() === 'saving' || nothing">
+          {{ step() === 'saving' ? 'Importando…' : nothing ? 'Marca al menos un movimiento' : importLabel(counts) }}
         </button>
         <button class="btn btn-outline-primary" type="button" (click)="reset()" [disabled]="step() === 'saving'">Cancelar</button>
       </div>

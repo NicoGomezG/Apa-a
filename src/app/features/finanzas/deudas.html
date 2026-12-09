@@ -50,12 +50,18 @@
                 <div class="small">Te debe {{ person.owedToMe | money: 'CLP' }} · le debes {{ person.iOwe | money: 'CLP' }}</div>
               }
             </div>
-            <div class="text-end flex-none">
-              @switch (sign(person.net)) {
-                @case (1) { <span class="small">te debe</span> <span class="fw-semibold">{{ person.net | money: 'CLP' }}</span> }
-                @case (-1) { <span class="small">le debes</span> <span class="fw-semibold">{{ abs(person.net) | money: 'CLP' }}</span> }
-                @default { <span class="small">quedan a mano</span> }
-              }
+            <div class="d-flex align-items-center gap-2 flex-none">
+              <div class="text-end">
+                @switch (sign(person.net)) {
+                  @case (1) { <span class="small">te debe</span> <span class="fw-semibold">{{ person.net | money: 'CLP' }}</span> }
+                  @case (-1) { <span class="small">le debes</span> <span class="fw-semibold">{{ abs(person.net) | money: 'CLP' }}</span> }
+                  @default { <span class="small">quedan a mano</span> }
+                }
+              </div>
+              <button type="button" class="btn btn-sm btn-outline-primary" (click)="openNewFor(person.key)"
+                      [attr.aria-label]="'Anotar otra deuda con ' + person.name" title="Anotar otra deuda">
+                <i class="fa-solid fa-plus" aria-hidden="true"></i>
+              </button>
             </div>
           </li>
         }
@@ -91,7 +97,7 @@
 
 <!-- Formulario -->
 @if (formOpen()) {
-  <section class="apana-card mb-3" aria-labelledby="form-deuda">
+  <section class="apana-card mb-3" id="form-deuda-card" aria-labelledby="form-deuda">
     <h2 id="form-deuda" class="apana-section-title">
       <i class="fa-solid fa-pen" aria-hidden="true"></i>{{ editingId() ? 'Editar deuda' : 'Anotar deuda' }}
     </h2>
@@ -109,24 +115,43 @@
       }
       <div class="col-12 col-md-6">
         <label class="form-label" for="debtPerson">{{ draft.direction === 'owed_to_me' ? '¿Quién te debe?' : '¿A quién le debes?' }}</label>
-        @if (contacts().length > 0) {
+        @if (hasChoices()) {
+          @let c = choices()[draft.direction];
           <select id="debtPerson" name="person" class="form-select" [(ngModel)]="draft.person" required>
-            <option value="" disabled>Elige un contacto</option>
-            @for (contact of contacts(); track contact.id) {
-              <option [value]="contact.id">{{ contact.name }}</option>
+            <option value="" disabled>Elige a la persona</option>
+            @if (c.current.length > 0) {
+              <optgroup [label]="draft.direction === 'owed_to_me' ? 'Ya te deben' : 'Ya les debes'">
+                @for (option of c.current; track option.value) {
+                  <option [value]="option.value">{{ option.name }}{{ sign(option.pendingClp) > 0 ? ' · ' + (option.pendingClp | money: 'CLP') : '' }}</option>
+                }
+              </optgroup>
             }
-            <option [value]="other">Otra persona…</option>
+            @if (c.history.length > 0) {
+              <optgroup label="Otras personas de tus deudas">
+                @for (option of c.history; track option.value) {
+                  <option [value]="option.value">{{ option.name }}</option>
+                }
+              </optgroup>
+            }
+            @if (c.contacts.length > 0) {
+              <optgroup label="Contactos">
+                @for (option of c.contacts; track option.value) {
+                  <option [value]="option.value">{{ option.name }}</option>
+                }
+              </optgroup>
+            }
+            <option [value]="other">+ Persona nueva…</option>
           </select>
         }
-        @if (contacts().length === 0 || draft.person === other) {
+        @if (!hasChoices() || draft.person === other) {
           <input
-            [id]="contacts().length === 0 ? 'debtPerson' : 'debtPersonName'"
+            [id]="hasChoices() ? 'debtPersonName' : 'debtPerson'"
             name="personName"
             class="form-control"
-            [class.mt-2]="contacts().length > 0"
+            [class.mt-2]="hasChoices()"
             maxlength="80"
             placeholder="Nombre"
-            [attr.aria-label]="contacts().length > 0 ? 'Nombre de la persona' : null"
+            [attr.aria-label]="hasChoices() ? 'Nombre de la persona nueva' : null"
             [(ngModel)]="draft.personName"
             required
           />
@@ -160,6 +185,9 @@
       <div class="col-7 col-md-4">
         <label class="form-label" for="debtAmount">{{ !draft.inInstallments ? 'Monto' : draft.amountMode === 'quota' ? 'Valor de cada cuota' : 'Monto total' }}</label>
         <input id="debtAmount" name="amount" class="form-control" inputmode="decimal" placeholder="45.000" [(ngModel)]="draft.amount" required />
+        @if (hasDecimals(draft.currency)) {
+          <div class="form-text">{{ decimalsHint }}</div>
+        }
       </div>
       <div class="col-5 col-md-3">
         <label class="form-label" for="debtCurrency">Moneda</label>
@@ -174,6 +202,7 @@
         <input id="debtDate" name="date" type="date" class="form-control" [max]="today()" [(ngModel)]="draft.date" required />
       </div>
       @if (draft.inInstallments) {
+        @let paidDraft = draftPaid();
         <div class="col-5 col-md-3">
           <label class="form-label" for="debtInstallments">Cuotas</label>
           <input id="debtInstallments" name="installments" type="number" class="form-control" min="2" max="60" step="1" inputmode="numeric"
@@ -188,9 +217,9 @@
         }
         <div class="col-12 col-md-6">
           <label class="form-label" for="debtFirstDue">
-            {{ draftPaid() > 0 ? 'La próxima cuota (n.º ' + (draftPaid() + 1) + ') vence' : 'Primera cuota vence' }}
+            {{ paidDraft > 0 ? 'La próxima cuota (n.º ' + (paidDraft + 1) + ') vence' : 'Primera cuota vence' }}
           </label>
-          <input id="debtFirstDue" name="firstDueDate" type="date" class="form-control" [min]="draftPaid() > 0 ? null : draft.date"
+          <input id="debtFirstDue" name="firstDueDate" type="date" class="form-control" [min]="paidDraft > 0 ? null : draft.date"
                  [(ngModel)]="draft.firstDueDate" required />
         </div>
         @if (planPreview(); as preview) {
@@ -205,7 +234,7 @@
               @if (draft.amountMode === 'quota') {
                 · total <strong>{{ preview.total | money: draft.currency }}</strong>
               }
-              @if (draftPaid() > 0 && preview.left > 0) {
+              @if (paidDraft > 0 && preview.left > 0) {
                 · te quedan {{ quotasLabel(preview.left) }} (<strong>{{ preview.leftAmount | money: draft.currency }}</strong>); las pagadas
                 se anotan como abonos en su vencimiento
               } @else if (draft.firstDueDate) {
@@ -279,7 +308,7 @@
               }
               <td>
                 @if (row.days !== null) {
-                  <span [class.late]="isLate(row.days)">{{ daysLabel(row.days) }}</span>
+                  <span [class.late]="isLate(row)">{{ daysLabel(row.days) }}</span>
                 } @else if (debt.paidAt) {
                   Pagada el {{ formatDay(debt.paidAt) }}<span class="small"> · en {{ daysLabel(row.tookDays ?? 0) }}</span>
                 }
@@ -291,7 +320,7 @@
             @if (expandedId() === debt.id) {
               <tr>
                 <td [attr.colspan]="view() === 'i_owe' ? 8 : 7" class="px-4">
-                  <ng-container *ngTemplateOutlet="paymentsPanel; context: { $implicit: debt }" />
+                  <ng-container *ngTemplateOutlet="paymentsPanel; context: { $implicit: debt, view: 'd' }" />
                 </td>
               </tr>
             }
@@ -327,7 +356,7 @@
           <div class="small mt-1">
             Desde el {{ formatDay(debt.date, true) }} ·
             @if (row.days !== null) {
-              <span [class.late]="isLate(row.days)">{{ daysLabel(row.days) }} sin {{ view() === 'owed_to_me' ? 'pagarte' : 'pagar' }}</span>
+              <span [class.late]="isLate(row)">{{ daysLabel(row.days) }} sin {{ view() === 'owed_to_me' ? 'pagarte' : 'pagar' }}</span>
               @if (debt.lastPaymentDate) {
                 · último pago el {{ formatDay(debt.lastPaymentDate) }}
               }
@@ -340,7 +369,7 @@
           </div>
           @if (expandedId() === debt.id) {
             <div class="mt-2">
-              <ng-container *ngTemplateOutlet="paymentsPanel; context: { $implicit: debt }" />
+              <ng-container *ngTemplateOutlet="paymentsPanel; context: { $implicit: debt, view: 'm' }" />
             </div>
           }
         </li>
@@ -438,7 +467,8 @@
 </ng-template>
 
 <!-- Abonos de una deuda (y su plan de cuotas) -->
-<ng-template #paymentsPanel let-debt>
+<!-- 'view' (d = tabla, m = celular) va en los id: los dos paneles existen a la vez en la página. -->
+<ng-template #paymentsPanel let-debt let-view="view">
   <div class="payments">
     @if (debt.schedule) {
       <h3 class="text-caption mb-1">Cuotas</h3>
@@ -478,13 +508,21 @@
     } @else {
       <ul class="list-unstyled small mb-2 d-grid gap-1">
         @for (payment of debt.payments; track payment.id) {
-          <li class="d-flex align-items-center gap-2">
+          <li class="d-flex flex-wrap align-items-center gap-2">
             <span>{{ formatDay(payment.date, true) }}</span>
             <span class="fw-semibold ms-auto">{{ payment.amount | money: debt.currency }}</span>
-            <button type="button" class="btn btn-sm btn-link text-danger p-0" (click)="removePayment(debt, payment.id)" [disabled]="busy()"
-                    aria-label="Borrar este abono">
-              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-            </button>
+            @if (confirmPayment() === payment.id) {
+              <span class="w-100 d-flex flex-wrap justify-content-end align-items-center gap-1">
+                <span>¿Borrar este abono?</span>
+                <button type="button" class="btn btn-sm btn-danger" (click)="removePayment(debt, payment.id)" [disabled]="busy()">Sí</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmPayment.set(null)">No</button>
+              </span>
+            } @else {
+              <button type="button" class="btn btn-sm btn-link text-danger p-0" (click)="confirmPayment.set(payment.id)" [disabled]="busy()"
+                      aria-label="Borrar este abono">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+              </button>
+            }
           </li>
         }
       </ul>
@@ -492,14 +530,17 @@
     @if (debt.status === 'pending') {
       <form class="row g-2 align-items-end" (ngSubmit)="addPayment(debt)">
         <div class="col-6 col-md-4">
-          <label class="form-label small mb-1" [for]="'payAmount-' + debt.id">
+          <label class="form-label small mb-1" [for]="'payAmount-' + view + '-' + debt.id">
             {{ debt.direction === 'owed_to_me' ? 'Te pagó' : 'Pagaste' }}
           </label>
-          <input [id]="'payAmount-' + debt.id" name="amount" class="form-control form-control-sm" inputmode="decimal" [(ngModel)]="paymentDraft.amount" required />
+          <input [id]="'payAmount-' + view + '-' + debt.id" name="amount" class="form-control form-control-sm" inputmode="decimal" [(ngModel)]="paymentDraft.amount" required />
+          @if (hasDecimals(debt.currency)) {
+            <div class="form-text">{{ decimalsHint }}</div>
+          }
         </div>
         <div class="col-6 col-md-4">
-          <label class="form-label small mb-1" [for]="'payDate-' + debt.id">El día</label>
-          <input [id]="'payDate-' + debt.id" name="date" type="date" class="form-control form-control-sm" [min]="debt.date" [max]="today()"
+          <label class="form-label small mb-1" [for]="'payDate-' + view + '-' + debt.id">El día</label>
+          <input [id]="'payDate-' + view + '-' + debt.id" name="date" type="date" class="form-control form-control-sm" [min]="debt.date" [max]="today()"
                  [(ngModel)]="paymentDraft.date" required />
         </div>
         <div class="col-12 col-md-4">

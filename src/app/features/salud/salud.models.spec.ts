@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, controlStatus, daysBetween, type HealthVisit, pendingControls, relativeDays } from './salud.models';
+import {
+  addMonths,
+  controlStatus,
+  daysBetween,
+  editVisitPayload,
+  effectiveFilter,
+  type HealthVisit,
+  type HealthVisitPayload,
+  pendingControls,
+  relativeDays,
+} from './salud.models';
 
 const visit = (data: Partial<HealthVisit>): HealthVisit => ({
   id: 'v1',
@@ -51,5 +61,44 @@ describe('pendingControls', () => {
       visit({ id: 'd', nextDate: '2026-12-05', nextDone: true }),
     ]);
     expect(list.map((item) => item.id)).toEqual(['b', 'a']);
+  });
+});
+
+describe('editar una consulta', () => {
+  const payload = (data: Partial<HealthVisitPayload>): HealthVisitPayload => ({
+    specialty: 'Oftalmología',
+    professional: '',
+    place: '',
+    visitDate: '2026-06-11',
+    repeatMonths: 6,
+    notes: '',
+    ...data,
+  });
+
+  it('no manda el control si no cambió (no reabre uno cumplido)', () => {
+    const done = visit({ nextDone: true });
+    const changes = editVisitPayload(done, payload({}));
+    expect(changes).not.toHaveProperty('repeatMonths');
+    expect(changes).not.toHaveProperty('nextDate');
+    expect(changes.visitDate).toBe('2026-06-11');
+
+    const manual = visit({ repeatMonths: null, nextDate: '2026-09-01' });
+    expect(editVisitPayload(manual, payload({ repeatMonths: null, nextDate: '2026-09-01' }))).not.toHaveProperty('nextDate');
+  });
+
+  it('sí lo manda si cambió "repetir en" o la fecha del control', () => {
+    expect(editVisitPayload(visit({}), payload({ repeatMonths: 12 }))).toMatchObject({ repeatMonths: 12 });
+    expect(editVisitPayload(visit({}), payload({ repeatMonths: null, nextDate: '2027-01-15' }))).toMatchObject({
+      repeatMonths: null,
+      nextDate: '2027-01-15',
+    });
+  });
+});
+
+describe('filtro del historial', () => {
+  it('vuelve a "todas" si la especialidad ya no está', () => {
+    expect(effectiveFilter('Pediatría', ['Oftalmología', 'Pediatría'])).toBe('Pediatría');
+    expect(effectiveFilter('Pediatría', ['Oftalmología'])).toBe('');
+    expect(effectiveFilter('', ['Oftalmología'])).toBe('');
   });
 });

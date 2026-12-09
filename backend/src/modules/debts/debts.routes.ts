@@ -168,11 +168,12 @@ export const debtsRoutes: FastifyPluginAsyncZod<DebtsRoutesDeps> = async (app, d
     const { contactId, personName, amount, date, description, installments, firstDueDate } = request.body;
 
     const changes: Parameters<DebtsRepository['update']>[2] = {};
-    if (contactId !== undefined) {
-      changes.contactId = contactId;
-      if (contactId) changes.personName = await resolvePerson(user.id, contactId, personName) ?? debt.personName;
-    }
-    if (personName !== undefined) {
+    if (contactId !== undefined) changes.contactId = contactId;
+    // Con contacto (nuevo o el que ya tenía), el nombre puede venir vacío: se usa el del contacto.
+    const linkedContact = contactId !== undefined ? contactId : debt.contactId;
+    if (contactId || (personName !== undefined && linkedContact)) {
+      changes.personName = (await resolvePerson(user.id, linkedContact, personName)) ?? debt.personName;
+    } else if (personName !== undefined) {
       if (personName === null) throw badRequest('Indica quién es la persona');
       changes.personName = personName;
     }

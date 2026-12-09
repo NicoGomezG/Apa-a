@@ -12,6 +12,8 @@ export function createFakeHealth() {
   const nextId = () => `00000000-0000-7000-a0e0-${String((sequence += 1)).padStart(12, '0')}`;
   const created = new Date('2026-12-01T12:00:00Z');
   const visits: (HealthVisitRecord & { userId: string })[] = [];
+  /** Para probar que "Ya fui" no deja nada a medias si la transacción falla. */
+  let failNextCompleting = false;
 
   const strip = ({ userId: _userId, ...visit }: HealthVisitRecord & { userId: string }): HealthVisitRecord => ({ ...visit });
   const owned = (userId: string, id: string) => visits.find((visit) => visit.id === id && visit.userId === userId);
@@ -30,6 +32,18 @@ export function createFakeHealth() {
     async createVisit(userId, data) {
       const visit = { ...data, id: nextId(), userId, createdAt: created };
       visits.push(visit);
+      return strip(visit);
+    },
+    async createVisitCompleting(userId, data, completesVisitId) {
+      const previous = owned(userId, completesVisitId);
+      if (!previous) return null;
+      if (failNextCompleting) {
+        failNextCompleting = false;
+        throw new Error('falla simulada');
+      }
+      const visit = { ...data, id: nextId(), userId, createdAt: created };
+      visits.push(visit);
+      previous.nextDone = true;
       return strip(visit);
     },
     async updateVisit(userId, id, changes) {
@@ -116,6 +130,9 @@ export function createFakeHealth() {
     repo,
     trackersRepo,
     visits,
+    failNextCompleting() {
+      failNextCompleting = true;
+    },
     trackers,
     events,
     clearUser(userId: string) {

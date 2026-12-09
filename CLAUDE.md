@@ -82,7 +82,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 | Base (auth, perfil, export, borrar cuenta, bitácora) | ✅ | `modules/profile`, `account`, `audit` |
 | Finanzas: cuentas, movimientos, cuotas, estados de cuenta, suscripciones (correo + notas), resumen, importación BCh/CMR/Santander | ✅ | `modules/finance`, `features/finanzas` |
 | Agenda: calendario, feriados CL, pagos del mes con estado pagado/por pagar/sin confirmar, cumpleaños | ✅ | `features/agenda`, `core/calendar`, `GET /finance/calendar` |
-| Personas: contactos + cumpleaños, gastos compartidos (iguales / montos / ítems de boleta, propina 10 %), saldos, pagos, enlace invitados | ✅ (sin probar en navegador) | `modules/people`, `features/personas`, `features/public` |
+| Personas: contactos + cumpleaños, gastos compartidos (iguales / montos / ítems de boleta, propina 10 %), saldos, pagos, enlace invitados, exportar a Excel / Google Sheets | ✅ (sin probar en navegador) | `modules/people`, `features/personas`, `features/public` |
 | Personas etapa 3: amigos (invitación por enlace o QR), cumpleaños propio, grupos compartidos con amigos (ven, informan pagos, el dueño confirma, recordatorio) | ✅ (sin probar en navegador) | `modules/friends`, `people.shared.routes.ts`, `features/personas/amigos.ts`, `compartido-conmigo.ts`, `unirse.ts` |
 | Finanzas → Deudas: me deben / debo, con abonos o plan en cuotas mensuales, días sin pagar, cuotas atrasadas y fecha de pago; suma los saldos de gastos compartidos (propios y de amigos), todo en CLP, por persona y en la lista de contactos | ✅ (sin probar en navegador; migración pendiente) | `modules/debts` (`/finance/debts`), `features/finanzas/deudas.*` |
 | Finanzas → Cuentas fijas: agua, luz, internet… con monto estimado, pago real de cada mes ("Pagada"), suman al gasto base, en Agenda y próximos pagos | ✅ (sin probar en navegador; migración pendiente) | `modules/bills` (`/finance/bills`), `features/finanzas/cuentas-fijas.*` |
@@ -107,7 +107,10 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 - Reparto de gastos: `backend/src/modules/people/split.math.ts` es la fuente de verdad. Hay una
   **copia** en `src/app/features/personas/split.math.ts` para la vista previa: si cambias uno,
   cambia el otro (las pruebas de ambos usan los mismos casos).
-- Feriados: `core/calendar/holidays-cl.ts` (por ley; solsticio tabulado 2021–2035). No incluye
+- Exportar grupo: `features/personas/group-export.ts` (hojas Resumen/Gastos/Ítems/Pagos; .xlsx con SheetJS en carga diferida).
+  "Abrir en Google Sheets" **no** usa la API de Google: copia el grupo como tabla (TSV) al portapapeles y abre `sheets.new`
+  para pegarlo. Los montos van como número solo en la planilla (ahí se pierde la regla BigInt, a propósito).
+- Feriados: `core/calendar/holidays-cl.ts` (por ley; solsticio tabulado 2021–2035; 2 de enero si cae lunes, Ley 20.983). No incluye
   regionales ni de elecciones.
 - Esquemas Zod compartidos (dinero, día, texto, correo): `backend/src/lib/schemas.ts`.
 - Lista base de tarjetas/cuentas (CMR, Santander, MACH…): `ACCOUNT_PRESETS` en `finance.models.ts`.
@@ -126,6 +129,21 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
   Formulario: el monto puede ser el total o el valor de la cuota (total = cuota × N) y, al crear, "¿cuántas ya pagaste?"
   (`paidInstallments`, solo en POST): el servidor anota un abono por cuota en su vencimiento. Con cuotas pagadas la fecha
   pedida es la de la **próxima** cuota; `resolvePlan` (`deudas.ts`) calcula la primera hacia atrás y adelanta "¿Desde cuándo?" si hace falta.
+- Nombre de un amigo en un grupo: lo fija el **servidor** desde el perfil del amigo (`friendNames` en `people.routes.ts`), nunca el
+  apodo. El apodo solo se muestra en la vista del dueño (cruce en el front con `friends()`). Grupos anteriores pueden tener apodos guardados.
+- Cerrar sesión: `AuthService.onSignedOut(fn)` avisa con el botón, un 401, el evento de Supabase o al eliminar la cuenta; Profile y Chat
+  se limpian ahí. La API responde 401 solo con token inválido (`isInvalidTokenError`); si falla el JWKS/red, 503 `AUTH_UNAVAILABLE`.
+- Eliminar cuenta: `AuthAdmin.isConfigured()` se revisa **antes** de borrar; sin `SUPABASE_SECRET_KEY` responde 503 y no toca datos.
+- Cuentas del hogar (antes "cuentas fijas") en USD/EUR se convierten como las suscripciones (`foreignBills`, `excluded` si no hay tipo de cambio).
+  Pestañas de Finanzas: "Bancos y tarjetas" (`/finanzas/cuentas`) y "Cuentas del hogar" (rutas sin cambios).
+- Salud: "Ya fui" es atómico (`createVisitCompleting`); tomas sin marcar siguen visibles 24 h (`pendingDoses`); "Los cambié" no acepta días
+  futuros. La tarjeta de Salud de Inicio vive en `dashboard/health-highlights.ts`. `/chats/unread` usa `unreadCount` (una consulta).
+- Instalable (pantalla de inicio): `public/manifest.webmanifest`, íconos en `public/icons/` + `apple-touch-icon.png` (fondo completo, iOS
+  redondea solo) y etiquetas `apple-*` en `index.html`. **Sin service worker** (nada de caché offline que deje versiones viejas).
+  `core/pwa/install.service.ts` captura `beforeinstallprompt` al arrancar; Ajustes → "Instalar en tu celular" (botón en Android, pasos en iPhone).
+  Los íconos tienen caché de 1 año en Vercel: si cambian, cambiarles el nombre.
+- Selector de persona en Deudas: `personChoices` (`debts.overview.ts`) agrupa "Ya te deben/Ya les debes" (con lo pendiente),
+  otras personas de tus deudas y contactos sin deudas. El valor es `personKey` (id de contacto o `nombre:<minúsculas>`).
 - Deudas + gastos compartidos: `GET /finance/debts/overview` = deudas a mano + `groupDebts` (`debts.groups.ts`), que **no se guardan**:
   salen de las transferencias de `groupView` donde participas (propios: `isMe`; de amigos: `linked_user_id`). Grupo saldado = historial
   con los pagos confirmados entre ustedes. Persona = tu contacto (por `contactId` o por amistad vía `friend_user_id`) o el nombre; en grupos
@@ -201,6 +219,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 - Panel de Supabase → Auth: apagar "Confirm email", Site URL = dominio de producción, agregar
   `<dominio>/auth/callback` y `<dominio>/auth/nueva-clave` a Redirect URLs, plantillas en español,
   activar "Secure password change".
+- Probar en iPhone: agregar a inicio, que abra sin barra de Safari y que la sesión se mantenga (ingreso con Google dentro de la app instalada).
 - Probar el chat en navegador con dos cuentas (amigos y grupo, móvil y escritorio).
 - Chat, después: aviso push/correo, borrar mensajes propios, Supabase Realtime si el sondeo queda corto.
 - Probar en navegador: importación (worker de pdf.js), Agenda, Personas, el enlace público y
@@ -213,6 +232,9 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 
 ## Historial (más reciente arriba, una línea por cambio)
 
+- 2026-12-09 · Apaña instalable en la pantalla de inicio (iPhone y Android), con instrucciones en Ajustes.
+- 2026-12-09 · Revisión completa de módulos (~90 arreglos): apodo ya no se filtra a amigos, editar deuda con contacto, borrar cuenta sin clave no borra datos, 503 en vez de cerrar sesión si falla Supabase, pagos dobles en grupos, signos/monedas en Movimientos, cuentas del hogar en USD, tomas de remedios, confirmaciones y textos más claros.
+- 2026-12-09 · Gastos compartidos: descargar Excel y abrir en Google Sheets (copiar y pegar). Deudas: selector con quienes ya te deben / les debes y "+" por persona.
 - 2026-12-07 · Deudas suma los gastos compartidos (me deben / debo por grupo, saldados como historial), todo en CLP, por persona y en Contactos.
 - 2026-12-01 · Deudas en cuotas: ingresar el valor de la cuota en vez del total, y en qué cuota vas (las pagadas quedan como abonos).
 - 2026-11-30 · Fix íconos como cuadrados en estados vacíos (pedían estilo regular, que Font Awesome Free no trae).

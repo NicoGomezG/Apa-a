@@ -87,23 +87,37 @@ export class FinanzasResumen {
     return (id: string | null) => (id ? (names.get(id) ?? '') : '');
   });
 
+  /** Las cuentas no cambian con el mes: se piden una sola vez. */
+  private accountsLoaded: Promise<void> | null = null;
+
   constructor() {
     effect(() => {
       void this.load(this.month());
     });
   }
 
+  private loadAccounts(): Promise<void> {
+    this.accountsLoaded ??= this.finance.accounts().then(
+      (accounts) => this.accounts.set(accounts),
+      (error: unknown) => {
+        this.accountsLoaded = null; // se reintenta con el próximo mes
+        throw error;
+      },
+    );
+    return this.accountsLoaded;
+  }
+
   private async load(month: string): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
     try {
-      const [summary, accounts] = await Promise.all([this.finance.summary(month), this.finance.accounts()]);
-      this.summary.set(summary);
-      this.accounts.set(accounts);
+      const [summary] = await Promise.all([this.finance.summary(month), this.loadAccounts()]);
+      // Si se cambió de mes mientras cargaba, esta respuesta ya no sirve.
+      if (month === this.month()) this.summary.set(summary);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'No pudimos cargar tu resumen.'));
+      if (month === this.month()) this.error.set(apiErrorMessage(error, 'No pudimos cargar tu resumen.'));
     } finally {
-      this.loading.set(false);
+      if (month === this.month()) this.loading.set(false);
     }
   }
 

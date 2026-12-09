@@ -6,6 +6,14 @@ import { MoneyPipe } from '../../core/format/money.pipe';
 import { SPLIT_MODE_LABELS, type PublicGroup } from '../personas/people.models';
 import { PeopleService } from '../personas/people.service';
 
+/** Mensaje para un error al abrir el enlace público, según el status HTTP (0 = sin conexión). */
+export function publicLinkErrorMessage(status: number): string {
+  if (status === 404) return 'El enlace no existe o quien lo creó lo desactivó. Pídele uno nuevo.';
+  if (status === 429) return 'Demasiadas visitas seguidas. Espera un minuto.';
+  if (status >= 500) return 'Algo falló de nuestro lado.';
+  return 'Revisa tu conexión e inténtalo de nuevo.';
+}
+
 /** Vista de solo lectura de un grupo de gastos, para invitados sin cuenta. */
 @Component({
   selector: 'app-compartido',
@@ -20,7 +28,10 @@ import { PeopleService } from '../personas/people.service';
       } @else if (error(); as message) {
         <section class="apana-card">
           <h1 class="h5">No pudimos abrir este enlace</h1>
-          <p class="mb-0">{{ message }}</p>
+          <p>{{ message }}</p>
+          @if (canRetry()) {
+            <button type="button" class="btn btn-outline-primary" (click)="retry()">Reintentar</button>
+          }
         </section>
       } @else if (data(); as d) {
         <h1 class="h3 mb-1">{{ d.group.name }}</h1>
@@ -161,15 +172,23 @@ export class Compartido {
     });
   }
 
+  /** Un enlace que no existe no se arregla reintentando. */
+  protected readonly canRetry = signal(false);
+
+  protected retry(): void {
+    void this.load(this.token());
+  }
+
   private async load(token: string): Promise<void> {
+    this.loading.set(true);
+    this.error.set(null);
+    this.canRetry.set(false);
     try {
       this.data.set(await this.people.publicGroup(token));
     } catch (error) {
-      this.error.set(
-        error instanceof HttpErrorResponse && error.status === 404
-          ? 'El enlace no existe o quien lo creó lo desactivó. Pídele uno nuevo.'
-          : 'Revisa tu conexión e inténtalo de nuevo.',
-      );
+      const status = error instanceof HttpErrorResponse ? error.status : 0;
+      this.error.set(publicLinkErrorMessage(status));
+      this.canRetry.set(status !== 404);
     } finally {
       this.loading.set(false);
     }

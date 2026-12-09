@@ -44,6 +44,8 @@ interface Thread {
   groupId: string | null;
   title: string | null;
   canWrite: boolean;
+  /** Grupo propio (la vista enlaza al detalle del dueño o al compartido). */
+  owned: boolean;
   /** Nombre de cada autor visible en la conversación (por id de cuenta, nunca se envía el id). */
   authorName: (authorId: string) => string | null;
 }
@@ -60,9 +62,9 @@ export const chatRoutes: FastifyPluginAsyncZod<ChatRoutesDeps> = async (app, dep
       // Ex amigos: pueden releer lo que hablaron, pero no escribir. Sin mensajes, no hay nada que ver.
       const existing = userId !== friendId && (await deps.chat.listMessages(key, { limit: 1 })).length > 0;
       if (!existing) throw notFound('No encontramos esa conversación');
-      return { key, groupId: null, title: null, canWrite: false, authorName: () => null };
+      return { key, groupId: null, title: null, canWrite: false, owned: false, authorName: () => null };
     }
-    return { key, groupId: null, title: friend.displayName, canWrite: true, authorName: () => friend.displayName };
+    return { key, groupId: null, title: friend.displayName, canWrite: true, owned: false, authorName: () => friend.displayName };
   };
 
   const groupThread = async (userId: string, groupId: string): Promise<Thread> => {
@@ -73,6 +75,7 @@ export const chatRoutes: FastifyPluginAsyncZod<ChatRoutesDeps> = async (app, dep
       groupId,
       title: group.name,
       canWrite: true,
+      owned: group.ownerId === userId,
       authorName: (authorId) => group.names.get(authorId) ?? null,
     };
   };
@@ -144,10 +147,10 @@ export const chatRoutes: FastifyPluginAsyncZod<ChatRoutesDeps> = async (app, dep
     return { threads, unread: threads.reduce((total, thread) => total + thread.unread, 0) };
   });
 
+  // Lo consulta la navegación cada 30 s: una sola cuenta en la base, sin armar la lista.
   app.get('/unread', async (request) => {
     const user = currentUser(request);
-    const threads = await listThreads(user.id);
-    return { unread: threads.reduce((total, thread) => total + thread.unread, 0) };
+    return { unread: await deps.chat.unreadCount(user.id) };
   });
 
   // --- Mensajes ------------------------------------------------------------------
@@ -161,6 +164,7 @@ export const chatRoutes: FastifyPluginAsyncZod<ChatRoutesDeps> = async (app, dep
     return {
       title: thread.title,
       readOnly: !thread.canWrite,
+      owned: thread.owned,
       hasMore: !query.after && messages.length === PAGE_SIZE,
       messages: messages.map(toMessage(thread, userId)),
     };

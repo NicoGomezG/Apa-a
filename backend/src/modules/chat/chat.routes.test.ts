@@ -164,7 +164,8 @@ describe('chat de grupos de gastos', () => {
     expect((await say(BOB, `groups/${groupId}`, 'Yo las bebidas')).statusCode).toBe(201);
 
     const aliceView = (await call(ALICE, 'GET', `/chats/groups/${groupId}`)).json();
-    expect(aliceView.title).toBe('Asado');
+    expect(aliceView).toMatchObject({ title: 'Asado', owned: true });
+    expect((await call(BOB, 'GET', `/chats/groups/${groupId}`)).json().owned).toBe(false);
     expect(aliceView.messages.map((m: { mine: boolean; authorName: string | null }) => [m.mine, m.authorName])).toEqual([
       [true, null],
       [false, 'Roberto'],
@@ -176,6 +177,27 @@ describe('chat de grupos de gastos', () => {
     // Responder cuenta como haber leído; Alice tiene 1 sin leer.
     expect((await call(BOB, 'GET', '/chats/unread')).json()).toEqual({ unread: 0 });
     expect((await call(ALICE, 'GET', '/chats/unread')).json()).toEqual({ unread: 1 });
+  });
+
+  it('el contador de no leídos coincide con la lista (amigos, ex amigos y grupos) y no cuenta lo ajeno', async () => {
+    const groupId = await aliceGroupWithBob();
+    await befriend(CAROL, ALICE);
+    await say(BOB, `groups/${groupId}`, 'uno');
+    tick();
+    await say(BOB, `friends/${ALICE.id}`, 'dos');
+    tick();
+    await say(CAROL, `friends/${ALICE.id}`, 'tres');
+    tick();
+    await say(CAROL, `friends/${BOB.id}`, 'ajeno'); // no son amigos: no se envía
+    expect((await call(CAROL, 'DELETE', `/friends/${ALICE.id}`)).statusCode).toBe(204); // ex amiga: sigue contando
+
+    const list = (await call(ALICE, 'GET', '/chats')).json();
+    expect(list.unread).toBe(3);
+    expect((await call(ALICE, 'GET', '/chats/unread')).json()).toEqual({ unread: 3 });
+    expect((await call(CAROL, 'GET', '/chats/unread')).json()).toEqual({ unread: 0 });
+
+    await call(ALICE, 'POST', `/chats/groups/${groupId}/read`);
+    expect((await call(ALICE, 'GET', '/chats/unread')).json()).toEqual({ unread: 2 });
   });
 
   it('un tercero no ve ni escribe en el chat del grupo', async () => {

@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -13,6 +13,8 @@ import {
   CONTROL_STATUS_LABELS,
   controlStatus,
   daysBetween,
+  editVisitPayload,
+  effectiveFilter,
   type HealthVisit,
   type HealthVisitPayload,
   pendingControls,
@@ -67,9 +69,13 @@ export class Salud {
     { initialValue: 'consultas' as const },
   );
 
+  /** Hoy en la zona del perfil; se revisa cada minuto y al volver a la pestaña (la app puede quedar abierta días). */
   protected readonly today = signal(todayIn(this.profile.timezone()));
   protected readonly visits = signal<HealthVisit[]>([]);
   protected readonly loading = signal(true);
+  /** Las consultas se cargan al entrar por primera vez a su pestaña; los remedios, a la suya. */
+  private visitsRequested = false;
+  protected readonly trackersOpened = signal(false);
   protected readonly busy = signal(false);
   protected readonly status = signal<Status>(null);
 
@@ -77,7 +83,10 @@ export class Salud {
   protected readonly editingId = signal<string | null>(null);
   /** "Ya fui": la consulta cuyo control se cumple con la que se está anotando. */
   protected readonly completing = signal<HealthVisit | null>(null);
+  /** "Cambiar fecha": el formulario se abre centrado en el próximo control. */
+  protected readonly controlMode = signal(false);
   protected readonly confirmDelete = signal<string | null>(null);
+  protected readonly confirmDrop = signal<string | null>(null);
   protected readonly expandedId = signal<string | null>(null);
   protected readonly filter = signal<string>('');
   protected draft: Draft = this.emptyDraft();
@@ -94,13 +103,32 @@ export class Salud {
   protected readonly usedSpecialties = computed(() =>
     [...new Set(this.visits().map((visit) => visit.specialty))].sort((a, b) => a.localeCompare(b, 'es')),
   );
+  /** El filtro elegido, o "todas" si esa especialidad ya no está en el historial (p. ej. se borró). */
+  protected readonly activeFilter = computed(() => effectiveFilter(this.filter(), this.usedSpecialties()));
   protected readonly history = computed(() => {
-    const filter = this.filter();
+    const filter = this.activeFilter();
     return this.visits().filter((visit) => !filter || visit.specialty === filter);
   });
 
   constructor() {
-    void this.load();
+    effect(() => {
+      if (this.view() === 'remedios') {
+        this.trackersOpened.set(true);
+      } else if (!this.visitsRequested) {
+        this.visitsRequested = true;
+        void this.load();
+      }
+    });
+    const refreshToday = () => this.today.set(todayIn(this.profile.timezone()));
+    const timer = setInterval(refreshToday, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshToday();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    });
   }
 
   private async load(): Promise<void> {
@@ -142,6 +170,7 @@ export class Salud {
     this.draft = this.emptyDraft();
     this.editingId.set(null);
     this.completing.set(null);
+    this.controlMode.set(false);
     this.formOpen.set(true);
     this.status.set(null);
     this.scrollToForm();
@@ -156,6 +185,7 @@ export class Salud {
     this.draft.nextDate = '';
     this.editingId.set(null);
     this.completing.set(visit);
+    this.controlMode.set(false);
     this.formOpen.set(true);
     this.status.set(null);
     this.scrollToForm();
@@ -165,9 +195,23 @@ export class Salud {
     this.fillDraft(visit);
     this.editingId.set(visit.id);
     this.completing.set(null);
+    this.controlMode.set(false);
     this.formOpen.set(true);
     this.status.set(null);
     this.scrollToForm();
+  }
+
+  /** "Cambiar fecha" de un control: edita la consulta con "Elegir fecha" y el foco en la fecha del control. */
+  protected editControl(visit: HealthVisit): void {
+    this.fillDraft(visit);
+    this.draft.repeat = 'custom';
+    this.draft.nextDate = visit.nextDate ?? '';
+    this.editingId.set(visit.id);
+    this.completing.set(null);
+    this.controlMode.set(true);
+    this.formOpen.set(true);
+    this.status.set(null);
+    this.scrollToForm('nextDate');
   }
 
   private fillDraft(visit: HealthVisit): void {
@@ -190,6 +234,7 @@ export class Salud {
     this.formOpen.set(false);
     this.editingId.set(null);
     this.completing.set(null);
+    this.controlMode.set(false);
   }
 
   protected async save(): Promise<void> {
@@ -230,7 +275,9 @@ export class Salud {
     this.status.set(null);
     try {
       if (editingId) {
-        const updated = await this.health.updateVisit(editingId, payload);
+        const original = this.visits().find((item) => item.id === editingId);
+        // Solo manda el control si cambió: así editar la fecha o las notas no reabre un control cumplido.
+        const updated = await this.health.updateVisit(editingId, original ? editVisitPayload(original, payload) : payload);
         this.visits.update((list) => list.map((item) => (item.id === editingId ? updated : item)));
         this.status.set({ kind: 'success', message: 'Guardamos los cambios.' });
       } else {
@@ -253,11 +300,12 @@ export class Salud {
     }
   }
 
-  /** Quita el control pendiente (la consulta queda en el historial). */
+  /** Quita el control pendiente (la consulta queda en el historial). Se confirma antes. */
   protected async dropControl(visit: HealthVisit): Promise<void> {
     await this.run(async () => {
       const updated = await this.health.updateVisit(visit.id, { repeatMonths: null, nextDate: null });
       this.visits.update((list) => list.map((item) => (item.id === visit.id ? updated : item)));
+      this.confirmDrop.set(null);
     }, 'Quitamos ese control.');
   }
 
@@ -282,8 +330,11 @@ export class Salud {
     }
   }
 
-  private scrollToForm(): void {
-    setTimeout(() => document.getElementById('form-consulta')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  private scrollToForm(focusId?: string): void {
+    setTimeout(() => {
+      document.getElementById('form-consulta')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+    });
   }
 }
 

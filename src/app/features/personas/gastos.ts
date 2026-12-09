@@ -6,12 +6,15 @@ import { MoneyPipe } from '../../core/format/money.pipe';
 import { apiErrorMessage } from '../../core/http-errors';
 import { ProfileService } from '../../core/profile/profile.service';
 import { EmptyState } from '../../shared/ui/empty-state';
-import { friendName } from './friends';
+import { friendName, friendOptionLabel, sharedName } from './friends';
 import type { Contact, Friend, GroupSummary, SharedGroupSummary } from './people.models';
 import { PeopleService } from './people.service';
 
 interface PendingParticipant {
+  /** Lo que se guarda y ven todos (amigos enlazados, enlace público): nunca tu apodo. */
   name: string;
+  /** Solo para ti en el formulario (puede llevar tu apodo). No se envía. */
+  label: string;
   contactId: string | null;
   friendId: string | null;
 }
@@ -77,6 +80,7 @@ export class PersonasGastos {
   protected friendChoice = '';
   protected readonly pending = signal<PendingParticipant[]>([]);
   protected readonly friendName = friendName;
+  protected readonly friendOptionLabel = friendOptionLabel;
 
   /** Amigos que aún no están en la lista del grupo nuevo. */
   protected readonly availableFriends = computed(() => {
@@ -92,6 +96,13 @@ export class PersonasGastos {
 
   constructor() {
     void this.load();
+  }
+
+  /** Opción del selector de contactos: el nombre con que quedará en el grupo (y tu apodo, si tiene). */
+  protected contactOptionLabel(contact: Contact): string {
+    const friend = contact.friendUserId ? this.availableFriends().find((f) => f.userId === contact.friendUserId) : undefined;
+    const name = friend ? sharedName(friend, contact) : contact.name;
+    return contact.nickname && contact.nickname !== name ? `${contact.nickname} (${name})` : name;
   }
 
   private async load(): Promise<void> {
@@ -130,15 +141,20 @@ export class PersonasGastos {
     const contact = this.contacts().find((item) => item.id === this.contactChoice);
     if (!contact) return;
     // Si el contacto está enlazado a un amigo, entra como amigo (verá el grupo).
-    const friendId = contact.friendUserId && this.availableFriends().some((f) => f.userId === contact.friendUserId) ? contact.friendUserId : null;
-    this.pending.update((list) => [...list, { name: contact.nickname || contact.name, contactId: contact.id, friendId }]);
+    const friend = contact.friendUserId ? this.availableFriends().find((f) => f.userId === contact.friendUserId) : undefined;
+    const name = friend ? sharedName(friend, contact) : contact.name;
+    this.pending.update((list) => [...list, { name, label: contact.nickname || name, contactId: contact.id, friendId: friend?.userId ?? null }]);
     this.contactChoice = '';
   }
 
   protected addFriend(): void {
     const friend = this.friends().find((item) => item.userId === this.friendChoice);
     if (!friend) return;
-    this.pending.update((list) => [...list, { name: friendName(friend), contactId: friend.contactId, friendId: friend.userId }]);
+    const contact = this.contacts().find((item) => item.id === friend.contactId);
+    this.pending.update((list) => [
+      ...list,
+      { name: sharedName(friend, contact), label: friendName(friend), contactId: friend.contactId, friendId: friend.userId },
+    ]);
     this.friendChoice = '';
   }
 
@@ -149,7 +165,7 @@ export class PersonasGastos {
   protected addName(): void {
     const name = this.newName.trim();
     if (!name) return;
-    this.pending.update((list) => [...list, { name, contactId: null, friendId: null }]);
+    this.pending.update((list) => [...list, { name, label: name, contactId: null, friendId: null }]);
     this.newName = '';
   }
 
@@ -170,7 +186,8 @@ export class PersonasGastos {
     this.saving.set(true);
     this.error.set(null);
     try {
-      const detail = await this.people.createGroup({ name: this.name.trim(), date: this.date || null, participants: this.pending() });
+      const participants = this.pending().map(({ name, contactId, friendId }) => ({ name, contactId, friendId }));
+      const detail = await this.people.createGroup({ name: this.name.trim(), date: this.date || null, participants });
       await this.router.navigate(['/personas/gastos', detail.group.id]);
     } catch (error) {
       this.error.set(apiErrorMessage(error, 'No pudimos crear el grupo.'));

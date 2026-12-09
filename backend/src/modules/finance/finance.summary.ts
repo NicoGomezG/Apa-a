@@ -38,7 +38,7 @@ export interface SummaryInput {
   /** Cuentas fijas (agua, luz…): entran al gasto base con lo pagado o su estimado. */
   bills?: BillRecord[];
   /**
-   * Tipos de cambio a la moneda principal (hoy solo a CLP). Las suscripciones en esas monedas
+   * Tipos de cambio a la moneda principal (hoy solo a CLP). Las suscripciones y cuentas fijas en esas monedas
    * se suman convertidas al gasto base; las demás se informan aparte.
    */
   rates?: Map<string, ExchangeRate>;
@@ -127,25 +127,31 @@ export function computeSummary(input: SummaryInput) {
   const activeSubscriptions = input.subscriptions.filter((sub) => sub.active);
   const rateFor = (code: string) => (currency === 'CLP' ? (input.rates?.get(code) ?? null) : null);
   /** Monto en la moneda principal: igual si ya lo está, convertido si hay tipo de cambio, null si no. */
-  const inMain = (sub: SubscriptionRecord) => {
-    if (sub.currency === currency) return sub.amount;
-    const rate = rateFor(sub.currency);
-    return rate ? convertToClp(sub.amount, sub.currency, rate) : null;
+  const inMain = (amount: bigint, code: string) => {
+    if (code === currency) return amount;
+    const rate = rateFor(code);
+    return rate ? convertToClp(amount, code, rate) : null;
   };
+  const activeBills = (input.bills ?? []).filter((bill) => bill.active);
   const base = Array.from({ length: BASE_MONTHS }, (_, offset) => {
     const target = addMonths(month, offset);
     let subscriptions = 0n;
     let converted = 0n;
     for (const sub of activeSubscriptions) {
       if (subscriptionChargeIn(sub, target) === null) continue;
-      const amount = inMain(sub);
+      const amount = inMain(sub.amount, sub.currency);
       if (amount === null) continue;
       subscriptions += amount;
       if (sub.currency !== currency) converted += amount;
     }
     const installments = inCurrency(installmentsIn(input.plans, target)).reduce((sum, item) => sum + item.amount, 0n);
+    // Cuentas fijas en otra moneda: convertidas como las suscripciones (si no hay tipo de cambio, fuera).
     let bills = 0n;
-    for (const bill of inCurrency(input.bills ?? [])) bills += billAmountIn(bill, target)?.amount ?? 0n;
+    for (const bill of activeBills) {
+      const share = billAmountIn(bill, target);
+      if (!share) continue;
+      bills += inMain(share.amount, bill.currency) ?? 0n;
+    }
     return { month: target, subscriptions, converted, bills, installments, total: subscriptions + bills + installments };
   });
 
@@ -156,7 +162,7 @@ export function computeSummary(input: SummaryInput) {
     if (subscriptionChargeIn(sub, month) === null) continue;
     add(foreignSubscriptions, sub.currency, sub.amount);
   }
-  const foreign = [...foreignSubscriptions].map(([code, amount]) => {
+  const foreignView = ([code, amount]: [string, bigint]) => {
     const rate = rateFor(code);
     return {
       currency: code,
@@ -164,7 +170,17 @@ export function computeSummary(input: SummaryInput) {
       converted: rate ? convertToClp(amount, code, rate) : null,
       rate: rate ? { micros: rate.micros, date: rate.date } : null,
     };
-  });
+  };
+  const foreign = [...foreignSubscriptions].map(foreignView);
+
+  // Cuentas fijas del mes en otras monedas, igual que las suscripciones.
+  const foreignBillsMap = new Map<string, bigint>();
+  for (const bill of activeBills) {
+    if (bill.currency === currency) continue;
+    const share = billAmountIn(bill, month);
+    if (share) add(foreignBillsMap, bill.currency, share.amount);
+  }
+  const foreignBills = [...foreignBillsMap].map(foreignView);
 
   // --- Tarjetas: ciclo abierto y último estado de cuenta --------------------
   const cards = input.accounts
@@ -274,6 +290,7 @@ export function computeSummary(input: SummaryInput) {
     installments: monthInstallments,
     base,
     foreignSubscriptions: foreign,
+    foreignBills,
     cards,
     upcoming,
   };

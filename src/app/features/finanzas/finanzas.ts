@@ -5,9 +5,9 @@ import { PageHeader } from '../../shared/ui/page-header';
 const TABS = [
   { path: 'resumen', label: 'Resumen', icon: 'fa-chart-pie' },
   { path: 'movimientos', label: 'Movimientos', icon: 'fa-list' },
-  { path: 'cuentas', label: 'Cuentas', icon: 'fa-building-columns' },
+  { path: 'cuentas', label: 'Bancos y tarjetas', icon: 'fa-building-columns' },
   { path: 'suscripciones', label: 'Suscripciones', icon: 'fa-repeat' },
-  { path: 'cuentas-fijas', label: 'Cuentas fijas', icon: 'fa-file-invoice-dollar' },
+  { path: 'cuentas-fijas', label: 'Cuentas del hogar', icon: 'fa-file-invoice-dollar' },
   { path: 'deudas', label: 'Deudas', icon: 'fa-hand-holding-dollar' },
   { path: 'importar', label: 'Importar', icon: 'fa-file-import' },
 ];
@@ -21,7 +21,7 @@ const TABS = [
       title="Finanzas"
       icon="fa-wallet"
       module="finanzas"
-      subtitle="Tus gastos, cuentas, compras en cuotas, suscripciones y cuentas fijas."
+      subtitle="Tus gastos, bancos y tarjetas, compras en cuotas, suscripciones, cuentas del hogar y deudas."
     />
     <nav class="finance-tabs mb-4" aria-label="Secciones de Finanzas">
       @for (tab of tabs; track tab.path) {
@@ -63,11 +63,14 @@ const TABS = [
       text-align: center;
       text-decoration: none;
     }
+    /* En celular el nombre puede ocupar dos líneas ("Bancos y tarjetas", "Cuentas del hogar"). */
     .finance-tab span {
       max-width: 100%;
       overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
     }
     .finance-tab i {
       font-size: 1rem;
@@ -99,6 +102,10 @@ const TABS = [
       }
       .finance-tab i {
         font-size: 0.9rem;
+      }
+      .finance-tab span {
+        display: inline;
+        white-space: nowrap;
       }
     }
   `,

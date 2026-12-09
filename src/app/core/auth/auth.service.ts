@@ -1,8 +1,8 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type { Session } from '@supabase/supabase-js';
+import type { Session, User } from '@supabase/supabase-js';
 import { SUPABASE } from '../supabase';
-import { authErrorMessage } from './auth-errors';
+import { authErrorMessage, authUrlError } from './auth-errors';
 
 export type AuthResult = { ok: true } | { ok: false; message: string };
 
@@ -12,17 +12,41 @@ const failure = (error: Parameters<typeof authErrorMessage>[0]): AuthResult => (
 });
 
 const RECOVERY_KEY = 'apana.recuperando';
+/** Cuánto dura el permiso para cambiar la contraseña tras abrir el enlace del correo. */
+export const RECOVERY_TTL_MS = 15 * 60 * 1000;
 
-function readRecovering(): boolean {
+/** Vencimiento guardado (ms) o null si no hay, no se entiende o ya pasó. */
+export function parseRecoveryExpiry(raw: string | null, now = Date.now()): number | null {
+  const until = Number(raw);
+  return raw && Number.isFinite(until) && until > now ? until : null;
+}
+
+function readRecovering(): number | null {
   try {
-    return sessionStorage.getItem(RECOVERY_KEY) === '1';
+    return parseRecoveryExpiry(sessionStorage.getItem(RECOVERY_KEY));
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Entra solo con Google: no tiene contraseña creada. */
+export function isGoogleOnly(user: Pick<User, 'app_metadata'> | null | undefined): boolean {
+  if (!user) return false;
+  const providers = (user.app_metadata['providers'] as unknown[] | undefined) ?? [];
+  return user.app_metadata.provider === 'google' && !providers.includes('email');
 }
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
+  /**
+   * Error que traía la URL al cargar la app (p. ej. /auth/callback?error=access_denied).
+   * Se lee antes de que Supabase procese la URL.
+   */
+  readonly landingError =
+    typeof location !== 'undefined' && location.pathname.startsWith('/auth/')
+      ? authUrlError(location.search, location.hash)
+      : null;
+
   private readonly supabase = inject(SUPABASE);
   private readonly router = inject(Router);
 
@@ -30,8 +54,11 @@ export class AuthService {
   readonly session = this.sessionState.asReadonly();
   readonly isAuthenticated = computed(() => this.sessionState() !== null);
   readonly email = computed(() => this.sessionState()?.user.email ?? null);
+  readonly googleOnly = computed(() => isGoogleOnly(this.sessionState()?.user));
   private readonly initializedState = signal(false);
   readonly initialized = this.initializedState.asReadonly();
+
+  private readonly signedOutListeners = new Set<() => void>();
 
   /** Se resuelve cuando ya se sabe si hay sesión (incluye el canje de ?code= de OAuth). */
   readonly ready: Promise<void>;
@@ -39,10 +66,14 @@ export class AuthService {
   /**
    * true solo si se llegó desde el enlace de recuperación del correo (evento PASSWORD_RECOVERY).
    * Cambiar la contraseña exige esto: con la sesión abierta no basta. Se guarda en sessionStorage
-   * para sobrevivir una recarga de /auth/nueva-clave en la misma pestaña.
+   * para sobrevivir una recarga de /auth/nueva-clave en la misma pestaña, con vencimiento
+   * (RECOVERY_TTL_MS): pasado ese plazo hay que pedir otro enlace.
    */
-  private readonly recoveringState = signal(readRecovering());
-  readonly recovering = this.recoveringState.asReadonly();
+  private readonly recoveringUntil = signal<number | null>(readRecovering());
+  readonly recovering = computed(() => {
+    const until = this.recoveringUntil();
+    return until !== null && until > Date.now();
+  });
 
   constructor() {
     this.ready = this.supabase.auth.getSession().then(({ data }) => {
@@ -57,8 +88,29 @@ export class AuthService {
         void this.router.navigateByUrl('/auth/nueva-clave');
       } else if (event === 'SIGNED_OUT') {
         this.setRecovering(false);
+        this.notifySignedOut();
       }
     });
+  }
+
+  /**
+   * Avisa cuando se cierra la sesión (botón, 401 de la API, token que no se pudo renovar o
+   * cuenta eliminada) para que cada servicio borre lo que tiene en memoria.
+   * Devuelve una función para dejar de escuchar.
+   */
+  onSignedOut(listener: () => void): () => void {
+    this.signedOutListeners.add(listener);
+    return () => this.signedOutListeners.delete(listener);
+  }
+
+  private notifySignedOut(): void {
+    for (const listener of [...this.signedOutListeners]) {
+      try {
+        listener();
+      } catch {
+        // Un servicio que falla al limpiar no debe impedir que los demás limpien.
+      }
+    }
   }
 
   async accessToken(): Promise<string | null> {
@@ -107,7 +159,9 @@ export class AuthService {
 
   /** Solo desde el enlace de recuperación (ver `recovering`). */
   async updatePassword(password: string): Promise<AuthResult> {
-    if (!this.recoveringState()) {
+    const until = this.recoveringUntil();
+    if (until === null || until <= Date.now()) {
+      this.setRecovering(false);
       return { ok: false, message: 'Para cambiar tu contraseña, pide el enlace por correo.' };
     }
     const { error } = await this.supabase.auth.updateUser({ password });
@@ -117,9 +171,10 @@ export class AuthService {
   }
 
   private setRecovering(value: boolean): void {
-    this.recoveringState.set(value);
+    const until = value ? Date.now() + RECOVERY_TTL_MS : null;
+    this.recoveringUntil.set(until);
     try {
-      if (value) sessionStorage.setItem(RECOVERY_KEY, '1');
+      if (until !== null) sessionStorage.setItem(RECOVERY_KEY, String(until));
       else sessionStorage.removeItem(RECOVERY_KEY);
     } catch {
       // Sin almacenamiento: vale solo mientras no se recargue la página.
@@ -128,7 +183,12 @@ export class AuthService {
 
   async signOut(): Promise<void> {
     // scope 'local': cierra este dispositivo aunque el servidor no responda.
-    await this.supabase.auth.signOut({ scope: 'local' });
-    this.sessionState.set(null);
+    try {
+      await this.supabase.auth.signOut({ scope: 'local' });
+    } finally {
+      this.sessionState.set(null);
+      // Supabase también emite SIGNED_OUT; limpiar dos veces no hace daño.
+      this.notifySignedOut();
+    }
   }
 }

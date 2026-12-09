@@ -86,6 +86,11 @@ describe('recambios', () => {
 
     const { id } = (await lenses(ALICE)).json();
     expect((await call(ALICE, 'POST', `/trackers/${id}/changes`, { day: '2026-11-01' })).statusCode).toBe(400);
+    // Hoy es 1 de diciembre en Santiago: un día futuro no se acepta.
+    const future = await call(ALICE, 'POST', `/trackers/${id}/changes`, { day: '2026-12-02' });
+    expect(future.statusCode).toBe(400);
+    expect(future.json().message).toBe('No puede ser un día futuro');
+    expect((await call(ALICE, 'POST', `/trackers/${id}/changes`, { day: '2026-12-01' })).statusCode).toBe(201);
     expect((await call(ALICE, 'PUT', `/trackers/${id}/doses/0`, { status: 'taken' })).statusCode).toBe(400);
     expect((await call(ALICE, 'PATCH', `/trackers/${id}`, { everyHours: 8 })).statusCode).toBe(400);
     expect((await call(ALICE, 'PATCH', `/trackers/${id}`, { everyDays: 14 })).json().everyDays).toBe(14);

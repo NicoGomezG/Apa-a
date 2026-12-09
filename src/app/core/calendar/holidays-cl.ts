@@ -1,7 +1,8 @@
 // Feriados legales nacionales de Chile, calculados por año según la ley:
 // fijos, Semana Santa, los que se corren a lunes (Ley 19.668), el de las Iglesias
 // Evangélicas (Ley 20.299), los "sándwich" de Fiestas Patrias (Ley 20.215) y el
-// Día de los Pueblos Indígenas en el solsticio de invierno (Ley 21.357).
+// Día de los Pueblos Indígenas en el solsticio de invierno (Ley 21.357) y el 2 de enero
+// cuando cae lunes (Ley 20.983, desde 2017).
 // No incluye feriados regionales ni los de elecciones, que se fijan cada vez por ley.
 
 export interface Holiday {
@@ -92,6 +93,7 @@ export function chileanHolidays(year: number): Holiday[] {
   const [ey, em, ed] = easter.split('-').map(Number) as [number, number, number];
 
   add(iso(year, 1, 1), 'Año Nuevo', true);
+  if (year >= 2017 && weekday(year, 1, 2) === 1) add(iso(year, 1, 2), 'Año Nuevo (feriado adicional)');
   add(shift(ey, em, ed, -2), 'Viernes Santo');
   add(shift(ey, em, ed, -1), 'Sábado Santo');
   add(iso(year, 5, 1), 'Día Nacional del Trabajo', true);

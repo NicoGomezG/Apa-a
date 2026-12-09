@@ -70,6 +70,13 @@ describe('feriados de Chile', () => {
     expect(dates(2029)).toContain('2029-09-17');
   });
 
+  it('Ley 20.983: el 2 de enero es feriado solo si cae lunes', () => {
+    expect(dates(2023)).toContain('2023-01-02');
+    expect(dates(2034)).toContain('2034-01-02');
+    expect(dates(2024)).not.toContain('2024-01-02');
+    expect(dates(2026)).not.toContain('2026-01-02');
+  });
+
   it('solsticio fuera de la tabla con la aproximación', () => {
     expect([20, 21]).toContain(juneSolsticeDay(2040));
   });

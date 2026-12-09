@@ -6,6 +6,9 @@ import { MoneyPipe } from '../../core/format/money.pipe';
 import { apiErrorMessage } from '../../core/http-errors';
 import { EmptyState } from '../../shared/ui/empty-state';
 import {
+  amountError,
+  DECIMALS_HINT,
+  hasDecimals,
   ACCOUNT_KIND_ICONS,
   ACCOUNT_KIND_LABELS,
   ACCOUNT_KINDS,
@@ -64,6 +67,8 @@ export class FinanzasCuentas {
   protected readonly kindLabels = ACCOUNT_KIND_LABELS;
   protected readonly kindIcons = ACCOUNT_KIND_ICONS;
   protected readonly currencies = CURRENCIES;
+  protected readonly decimalsHint = DECIMALS_HINT;
+  protected readonly hasDecimals = hasDecimals;
   protected readonly days = Array.from({ length: 31 }, (_, index) => index + 1);
 
   protected readonly accounts = signal<Account[]>([]);
@@ -86,7 +91,7 @@ export class FinanzasCuentas {
     try {
       this.accounts.set(await this.finance.accounts());
     } catch (error) {
-      this.status.set({ kind: 'error', message: apiErrorMessage(error, 'No pudimos cargar tus cuentas.') });
+      this.status.set({ kind: 'error', message: apiErrorMessage(error, 'No pudimos cargar tus bancos y tarjetas.') });
     } finally {
       this.loading.set(false);
     }
@@ -96,6 +101,7 @@ export class FinanzasCuentas {
     this.draft = emptyDraft();
     this.editingId.set(null);
     this.formOpen.set(true);
+    this.scrollToForm();
   }
 
   /** Rellena el formulario con una cuenta de la lista base; luego puedes sumar dígitos, cupo y fechas. */
@@ -116,6 +122,12 @@ export class FinanzasCuentas {
     };
     this.editingId.set(account.id);
     this.formOpen.set(true);
+    this.scrollToForm();
+  }
+
+  /** En celular el formulario queda arriba, fuera de la vista: lo trae. */
+  private scrollToForm(): void {
+    setTimeout(() => document.getElementById('form-cuenta-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
   protected async save(): Promise<void> {
@@ -130,7 +142,7 @@ export class FinanzasCuentas {
     }
     const creditLimit = draft.creditLimit ? parseMoneyInput(draft.creditLimit, draft.currency) : null;
     if (draft.creditLimit && (creditLimit === null || creditLimit < 0n)) {
-      this.status.set({ kind: 'error', message: 'El cupo no es un monto válido.' });
+      this.status.set({ kind: 'error', message: amountError(draft.currency, 'El cupo no es un monto válido.') });
       return;
     }
     const isCard = draft.kind === 'credit_card';
@@ -165,6 +177,8 @@ export class FinanzasCuentas {
   }
 
   protected async remove(account: Account): Promise<void> {
+    if (this.saving()) return;
+    this.saving.set(true);
     try {
       await this.finance.deleteAccount(account.id);
       this.accounts.update((list) => list.filter((item) => item.id !== account.id));
@@ -172,6 +186,8 @@ export class FinanzasCuentas {
       this.status.set({ kind: 'success', message: `Eliminamos "${account.name}" y sus movimientos.` });
     } catch (error) {
       this.status.set({ kind: 'error', message: apiErrorMessage(error) });
+    } finally {
+      this.saving.set(false);
     }
   }
 }

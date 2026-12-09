@@ -257,6 +257,28 @@ describe('grupos compartidos con amigos', () => {
     expect(report.statusCode).toBe(404);
   });
 
+  it('el amigo queda en el grupo con su nombre, nunca con el apodo privado', async () => {
+    await call(BOB, 'PATCH', '/me', { displayName: 'Roberto' });
+    await befriend(ALICE, BOB);
+    await call(ALICE, 'PUT', `/friends/${BOB.id}/nickname`, { nickname: 'Tito' });
+
+    const created = await call(ALICE, 'POST', '/people/groups', { name: 'Once', participants: [{ name: 'Tito', friendId: BOB.id }] });
+    expect(created.json().participants[1]).toMatchObject({ name: 'Roberto', linkedUserId: BOB.id });
+
+    const other = (await call(ALICE, 'POST', '/people/groups', { name: 'Cena', participants: [{ name: 'Dani' }] })).json();
+    const added = await call(ALICE, 'POST', `/people/groups/${other.group.id}/participants`, { name: 'Tito', friendId: BOB.id });
+    expect(added.json()).toMatchObject({ name: 'Roberto' });
+
+    // Enlazar a alguien que ya estaba (con otro nombre) también lo deja con el nombre del amigo.
+    const third = (await call(ALICE, 'POST', '/people/groups', { name: 'Viaje', participants: [{ name: 'Tito' }] })).json();
+    const linked = await call(ALICE, 'PATCH', `/people/groups/${third.group.id}/participants/${third.participants[1].id}`, { friendId: BOB.id });
+    expect(linked.json()).toMatchObject({ name: 'Roberto', linkedUserId: BOB.id });
+
+    const shared = await call(BOB, 'GET', '/people/shared');
+    expect(shared.body).not.toContain('Tito');
+    for (const group of shared.json()) expect((await call(BOB, 'GET', `/people/shared/${group.id}`)).body).not.toContain('Tito');
+  });
+
   it('solo se enlaza a amigos, una vez por grupo', async () => {
     const { groupId, dani } = await aliceGroupWithBob();
     const stranger = await call(ALICE, 'POST', `/people/groups/${groupId}/participants`, { name: 'Carol', friendId: CAROL.id });

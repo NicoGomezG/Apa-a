@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
-import type { AuthUser, TokenVerifier } from '../lib/auth/token-verifier.js';
-import { unauthorized } from '../lib/errors.js';
+import { isInvalidTokenError, type AuthUser, type TokenVerifier } from '../lib/auth/token-verifier.js';
+import { AppError, unauthorized } from '../lib/errors.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -29,8 +29,13 @@ export const authPlugin = fp(async (app: FastifyInstance, opts: { verifyToken: T
     try {
       request.authUser = await opts.verifyToken(token);
     } catch (err) {
-      request.log.debug({ reason: (err as Error).message }, 'token rejected');
-      throw unauthorized();
+      if (isInvalidTokenError(err)) {
+        request.log.debug({ reason: (err as Error).message }, 'token rejected');
+        throw unauthorized();
+      }
+      // JWKS caído, timeout o red: no es culpa del token. Un 401 cerraría la sesión en el front.
+      request.log.error({ err }, 'token verification unavailable');
+      throw new AppError(503, 'AUTH_UNAVAILABLE', 'No pudimos verificar tu sesión. Intenta de nuevo en un momento.');
     }
   });
 });

@@ -1,6 +1,8 @@
 // Modelos de Finanzas tal como llegan de la API. El dinero viene como string
 // (unidad mínima, con signo) para no perder precisión: se opera con BigInt.
 
+import { currencyExponent } from '../../core/format/format';
+
 export const ACCOUNT_KINDS = ['checking', 'savings', 'credit_card', 'cash', 'other'] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -228,13 +230,9 @@ export interface FinanceSummary {
   /** `subscriptions` ya incluye lo convertido desde otras monedas (`converted`). */
   base: { month: string; subscriptions: string; converted: string; bills: string; installments: string; total: string }[];
   /** Suscripciones del mes en otra moneda; `converted` = equivalente en pesos, null si no hubo tipo de cambio. */
-  foreignSubscriptions: {
-    currency: string;
-    amount: string;
-    converted: string | null;
-    /** Pesos por unidad × 1.000.000 y fecha del valor publicado. */
-    rate: { micros: string; date: string } | null;
-  }[];
+  foreignSubscriptions: ForeignAmount[];
+  /** Cuentas fijas del mes en otra moneda (ya sumadas en `bills` si se pudieron convertir). */
+  foreignBills?: ForeignAmount[];
   cards: {
     accountId: string;
     name: string;
@@ -546,7 +544,34 @@ export interface BillsMonth {
   month: string;
   today: string;
   currency: string;
-  /** Moneda principal: lo esperado del mes (pagado o estimado), lo pagado y lo que falta. */
-  totals: { expected: string; paid: string; pending: string };
+  /**
+   * Moneda principal: lo esperado del mes (pagado o estimado), lo pagado y lo que falta.
+   * `converted`: lo que aportan las cuentas en otra moneda, ya convertido.
+   */
+  totals: { expected: string; paid: string; pending: string; converted?: string };
+  /** Cuentas del mes que no suman en el total (sin tipo de cambio). */
+  excluded?: { currency: string; count: number }[];
   bills: Bill[];
+}
+
+/** Monto del mes en otra moneda; `converted` = equivalente en pesos, null si no hubo tipo de cambio. */
+export interface ForeignAmount {
+  currency: string;
+  amount: string;
+  converted: string | null;
+  /** Pesos por unidad × 1.000.000 y fecha del valor publicado. */
+  rate: { micros: string; date: string } | null;
+}
+
+/** Ayuda bajo los campos de monto cuando la moneda lleva decimales (USD, EUR…). */
+export const DECIMALS_HINT = 'Usa coma para decimales: 12,99';
+
+/** La moneda lleva decimales (USD: sí; CLP: no). */
+export function hasDecimals(currency: string): boolean {
+  return currencyExponent(currency) > 0;
+}
+
+/** Mensaje para un monto mal escrito: con decimales explica el formato; si no, el mensaje propio de la pantalla. */
+export function amountError(currency: string, fallback: string): string {
+  return hasDecimals(currency) ? 'Escribe el monto sin símbolos, con coma para decimales (ej: 12,99).' : fallback;
 }

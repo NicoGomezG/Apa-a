@@ -3,6 +3,7 @@ import { type ExchangeRate, type ExchangeRates, RATE_CURRENCIES } from '../../li
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { badRequest, notFound } from '../../lib/errors.js';
+import { day, money, nonNegativeMoney, optionalEmail, optionalText, positiveMoney, text } from '../../lib/schemas.js';
 import { currentUser } from '../../plugins/auth.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import type { BillsRepository } from '../bills/bills.repository.js';
@@ -13,7 +14,6 @@ import {
   firstDayOf,
   firstDueMonthFrom,
   installmentAmountFor,
-  isValidDay,
   lastDayOf,
   MONTH_RE,
   monthDiff,
@@ -47,29 +47,9 @@ export interface FinanceRoutesDeps {
 
 // --- Esquemas -----------------------------------------------------------------
 
-const MAX_MINOR_UNITS = 10n ** 15n;
-
-/** Dinero en unidad mínima: string de dígitos o entero seguro. Nunca decimales. */
-const money = z
-  .union([z.string().regex(/^-?\d{1,16}$/), z.number().int().refine(Number.isSafeInteger)])
-  .transform((value) => BigInt(value))
-  .refine((value) => value < MAX_MINOR_UNITS && value > -MAX_MINOR_UNITS, 'Monto fuera de rango');
-
-const positiveMoney = money.refine((value) => value > 0n, 'Debe ser mayor que cero');
-const nonNegativeMoney = money.refine((value) => value >= 0n, 'No puede ser negativo');
+// Dinero, días y textos: esquemas compartidos (`lib/schemas.ts`).
 const nonZeroMoney = money.refine((value) => value !== 0n, 'No puede ser cero');
-
-const day = z.string().refine(isValidDay, 'Fecha inválida');
 const month = z.string().regex(MONTH_RE, 'Mes inválido');
-const text = (max: number) => z.string().trim().min(1).max(max);
-const optionalText = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max)
-    .transform((value) => (value === '' ? null : value))
-    .nullable()
-    .optional();
 const category = z.enum(CATEGORIES).nullable().optional();
 const dayOfMonth = z.number().int().min(1).max(31).nullable().optional();
 const idParams = z.object({ id: z.uuid() });
@@ -116,14 +96,7 @@ const subscriptionFields = {
   accountId: z.uuid().nullable().optional(),
   category,
   active: z.boolean().default(true),
-  email: z
-    .string()
-    .trim()
-    .max(254)
-    .transform((value) => (value === '' ? null : value.toLowerCase()))
-    .refine((value) => value === null || z.email().safeParse(value).success, 'Correo inválido')
-    .nullable()
-    .optional(),
+  email: optionalEmail,
   notes: optionalText(500),
 };
 const createSubscriptionBody = z.object(subscriptionFields);
@@ -566,10 +539,12 @@ export const financeRoutes: FastifyPluginAsyncZod<FinanceRoutesDeps> = async (ap
     ]);
     const bills = deps.bills ? await deps.bills.list(user.id) : [];
 
-    // Tipo de cambio solo para las monedas de suscripciones activas (hoy: a CLP).
+    // Tipo de cambio solo para las monedas de suscripciones y cuentas fijas activas (hoy: a CLP).
     const rates = new Map<string, ExchangeRate>();
     if (deps.rates && profile.preferences.currency === 'CLP') {
-      const codes = [...new Set(subscriptions.filter((sub) => sub.active && sub.currency !== 'CLP').map((sub) => sub.currency))];
+      const codes = [
+        ...new Set([...subscriptions, ...bills].filter((item) => item.active && item.currency !== 'CLP').map((item) => item.currency)),
+      ];
       const found = await Promise.all(codes.map((code) => deps.rates!.toClp(code)));
       for (const rate of found) if (rate) rates.set(rate.currency, rate);
     }

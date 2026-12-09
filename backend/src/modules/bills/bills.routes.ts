@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { badRequest, notFound } from '../../lib/errors.js';
+import { convertToClp, type ExchangeRates } from '../../lib/exchange-rates.js';
 import { day, optionalText, positiveMoney, text } from '../../lib/schemas.js';
 import { currentUser } from '../../plugins/auth.js';
 import type { AuditAction, AuditRepository } from '../audit/audit.repository.js';
@@ -18,6 +19,8 @@ export interface BillsRoutesDeps {
   finance: FinanceRepository;
   profiles: ProfileRepository;
   audit: AuditRepository;
+  /** Para sumar en pesos las cuentas en USD/EUR (solo si la moneda principal es CLP). */
+  rates?: ExchangeRates;
   now?: () => Date;
 }
 
@@ -109,22 +112,42 @@ export const billsRoutes: FastifyPluginAsyncZod<BillsRoutesDeps> = async (app, d
     const bills = await deps.bills.list(user.id);
     const currency = profile.preferences.currency;
 
-    // Totales del mes en la moneda principal: lo esperado, lo pagado y lo que falta.
+    // Tipo de cambio de las monedas de las cuentas del mes (hoy solo a CLP).
+    const rates = new Map<string, Awaited<ReturnType<ExchangeRates['toClp']>>>();
+    const toMain = async (amount: bigint, code: string): Promise<bigint | null> => {
+      if (code === currency) return amount;
+      if (currency !== 'CLP' || !deps.rates) return null;
+      if (!rates.has(code)) rates.set(code, await deps.rates.toClp(code));
+      const rate = rates.get(code);
+      return rate ? convertToClp(amount, code, rate) : null;
+    };
+
+    // Totales del mes en la moneda principal: lo esperado, lo pagado y lo que falta. Las
+    // cuentas en otra moneda se suman convertidas; si no hay tipo de cambio, quedan fuera y se informan.
     let expected = 0n;
     let paid = 0n;
+    let converted = 0n;
+    const excluded = new Map<string, number>();
     for (const bill of bills) {
-      if (bill.currency !== currency) continue;
       const share = billAmountIn(bill, target);
       if (!share) continue;
-      expected += share.amount;
-      if (share.paid) paid += share.amount;
+      const amount = await toMain(share.amount, bill.currency);
+      if (amount === null) {
+        excluded.set(bill.currency, (excluded.get(bill.currency) ?? 0) + 1);
+        continue;
+      }
+      expected += amount;
+      if (share.paid) paid += amount;
+      if (bill.currency !== currency) converted += amount;
     }
 
     return toJson({
       month: target,
       today,
       currency,
-      totals: { expected, paid, pending: expected - paid },
+      totals: { expected, paid, pending: expected - paid, converted },
+      /** Cuentas del mes que no suman en el total por no tener tipo de cambio. */
+      excluded: [...excluded].map(([code, count]) => ({ currency: code, count })),
       bills: bills.map((bill) => billView(bill, target, today)),
     });
   });

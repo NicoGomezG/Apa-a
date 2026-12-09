@@ -25,12 +25,29 @@ export function restoreOriginalUrl(url: string | undefined): string {
 // Una instancia por contenedor de Vercel, reutilizada entre invocaciones.
 let appPromise: Promise<FastifyInstance> | null = null;
 
-export async function handleVercelRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  appPromise ??= createApp().then(async (app) => {
+/**
+ * Devuelve la app del contenedor. Si arrancar falla, olvida la promesa rechazada para que la
+ * próxima invocación lo vuelva a intentar (si no, el contenedor quedaría caído para siempre).
+ */
+export function getApp(create: () => Promise<FastifyInstance> = createApp): Promise<FastifyInstance> {
+  appPromise ??= create().then(async (app) => {
     await app.ready();
     return app;
   });
-  const app = await appPromise;
+  const current = appPromise;
+  current.catch(() => {
+    if (appPromise === current) appPromise = null;
+  });
+  return current;
+}
+
+/** Solo para pruebas. */
+export function resetAppForTests(): void {
+  appPromise = null;
+}
+
+export async function handleVercelRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const app = await getApp();
   req.url = restoreOriginalUrl(req.url);
   app.server.emit('request', req, res);
 }

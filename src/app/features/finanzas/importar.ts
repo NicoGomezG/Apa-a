@@ -196,6 +196,14 @@ export class FinanzasImportar {
     };
   }
 
+  /** "Importar 12 movimientos y 2 compras en cuotas" (o solo el estado de cuenta). */
+  protected importLabel(counts: { movements: number; installments: number }): string {
+    const parts: string[] = [];
+    if (counts.movements > 0) parts.push(counts.movements === 1 ? '1 movimiento' : `${counts.movements} movimientos`);
+    if (counts.installments > 0) parts.push(counts.installments === 1 ? '1 compra en cuotas' : `${counts.installments} compras en cuotas`);
+    return parts.length > 0 ? `Importar ${parts.join(' y ')}` : 'Importar el estado de cuenta';
+  }
+
   protected setAll(include: boolean): void {
     for (const row of this.movements) row.include = include;
   }
@@ -212,6 +220,11 @@ export class FinanzasImportar {
   protected async confirm(): Promise<void> {
     const parsed = this.parsed();
     if (!parsed) return;
+    const counts = this.includedCount();
+    if (counts.movements === 0 && counts.installments === 0 && !parsed.statement) {
+      this.error.set('Marca al menos un movimiento.');
+      return;
+    }
     this.step.set('saving');
     this.error.set(null);
     try {

@@ -1,7 +1,7 @@
 import type { AppDeps } from '../app.js';
 import type { Env } from '../config/env.js';
 import type { ExchangeRate } from '../lib/exchange-rates.js';
-import type { AuthUser } from '../lib/auth/token-verifier.js';
+import { InvalidTokenError, type AuthUser } from '../lib/auth/token-verifier.js';
 import type { AuditEntry } from '../modules/audit/audit.repository.js';
 import type { FinanceRepository } from '../modules/finance/finance.repository.js';
 import type {
@@ -226,14 +226,19 @@ export function createFakeDeps(users: AuthUser[] = [ALICE, BOB], now?: () => Dat
   const auditLog: AuditEntry[] = [];
   const deletedAuthUsers: string[] = [];
   let failAuthDelete = false;
+  let authAdminConfigured = true;
+  /** Si se define, verifyToken lanza este error (p. ej. el JWKS no responde). */
+  let verifyFailure: Error | null = null;
 
   const deps: AppDeps = {
     async verifyToken(token) {
+      if (verifyFailure) throw verifyFailure;
       const user = users.find((candidate) => token === `token-${candidate.id}`);
-      if (!user) throw new Error('invalid token');
+      if (!user) throw new InvalidTokenError('invalid token');
       return user;
     },
     authAdmin: {
+      isConfigured: () => authAdminConfigured,
       async deleteUser(userId) {
         if (failAuthDelete) throw new Error('auth down');
         deletedAuthUsers.push(userId);
@@ -327,6 +332,12 @@ export function createFakeDeps(users: AuthUser[] = [ALICE, BOB], now?: () => Dat
     deletedAuthUsers,
     setFailAuthDelete(value: boolean) {
       failAuthDelete = value;
+    },
+    setAuthAdminConfigured(value: boolean) {
+      authAdminConfigured = value;
+    },
+    setVerifyFailure(error: Error | null) {
+      verifyFailure = error;
     },
   };
 }

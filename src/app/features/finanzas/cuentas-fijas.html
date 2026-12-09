@@ -27,6 +27,15 @@
         <h2 id="total-mes" class="text-caption mb-0">Cuentas del mes</h2>
         <span class="display-stat">{{ d.totals.expected | money: d.currency }}</span>
         <span class="small">Pagado o estimado: suma en tu gasto base.</span>
+        @if (d.totals.converted && d.totals.converted !== '0') {
+          <span class="small">Incluye {{ d.totals.converted | money: d.currency }} de cuentas en otra moneda, al tipo de cambio de hoy.</span>
+        }
+        @for (item of d.excluded ?? []; track item.currency) {
+          <span class="small text-danger">
+            {{ item.count === 1 ? '1 cuenta' : item.count + ' cuentas' }} en {{ item.currency }} no
+            {{ item.count === 1 ? 'suma' : 'suman' }} en el total: no pudimos obtener el tipo de cambio.
+          </span>
+        }
       </section>
       <section class="apana-card total-card" aria-labelledby="total-pagado">
         <h2 id="total-pagado" class="text-caption mb-0">Pagado</h2>
@@ -47,7 +56,7 @@
 @if (formOpen()) {
   <section class="apana-card mb-3" id="form-cuenta-fija" aria-labelledby="form-cuenta-fija-titulo">
     <h2 id="form-cuenta-fija-titulo" class="apana-section-title">
-      <i class="fa-solid fa-pen" aria-hidden="true"></i>{{ editingId() ? 'Editar cuenta' : 'Agregar cuenta fija' }}
+      <i class="fa-solid fa-pen" aria-hidden="true"></i>{{ editingId() ? 'Editar cuenta' : 'Agregar cuenta del hogar' }}
     </h2>
     <form class="row g-3" (ngSubmit)="save()">
       <div class="col-12 col-md-6">
@@ -68,7 +77,11 @@
       </div>
       <div class="col-7 col-md-4">
         <label class="form-label" for="billAmount">Monto estimado</label>
-        <input id="billAmount" name="amount" class="form-control" inputmode="decimal" placeholder="25.000" [(ngModel)]="draft.amount" required />
+        <input id="billAmount" name="amount" class="form-control" inputmode="decimal" placeholder="25.000" [(ngModel)]="draft.amount" required
+               [attr.aria-describedby]="hasDecimals(draft.currency) ? 'billAmountHint' : null" />
+        @if (hasDecimals(draft.currency)) {
+          <div id="billAmountHint" class="form-text">{{ decimalsHint }}</div>
+        }
       </div>
       <div class="col-5 col-md-2">
         <label class="form-label" for="billCurrency">Moneda</label>
@@ -133,7 +146,7 @@
   <section class="apana-card">
     <app-empty-state
       icon="fa-file-invoice-dollar"
-      title="Aún no agregas cuentas fijas"
+      title="Aún no agregas cuentas del hogar"
       description="Agrega el agua, la luz, internet, gastos comunes o el arriendo: se suman a tu gasto base para que sepas lo mínimo que necesitas cada mes."
     />
   </section>
@@ -143,7 +156,7 @@
       <i class="fa-solid fa-list-check" aria-hidden="true"></i>Vencen en <span class="text-lowercase ms-1">{{ formatMonth(month()) }}</span>
     </h2>
     @if (dueThisMonth().length === 0) {
-      <p class="px-3 pb-3 mb-0">Ninguna cuenta vence este mes.</p>
+      <p class="px-3 pb-3 mb-0">Ninguna cuenta vence {{ isCurrentMonth() ? 'este mes' : 'en ' + monthName() }}.</p>
     } @else {
       <ul class="list-unstyled mb-0">
         @for (bill of dueThisMonth(); track bill.id) {
@@ -190,6 +203,9 @@
                   <label class="form-label small mb-1" [for]="'pay-amount-' + bill.id">¿Cuánto pagaste?</label>
                   <input [id]="'pay-amount-' + bill.id" name="amount" class="form-control form-control-sm" inputmode="decimal"
                          [(ngModel)]="payDraft.amount" required />
+                  @if (hasDecimals(bill.currency)) {
+                    <div class="form-text">{{ decimalsHint }}</div>
+                  }
                 </div>
                 <div class="col-6 col-sm-4">
                   <label class="form-label small mb-1" [for]="'pay-date-' + bill.id">¿Qué día?</label>
@@ -217,7 +233,7 @@
   @if (notThisMonth().length > 0) {
     <section class="apana-card p-0 mb-3" aria-labelledby="otros-meses">
       <h2 id="otros-meses" class="apana-section-title p-3 pb-2 mb-0">
-        <i class="fa-solid fa-calendar" aria-hidden="true"></i>No vencen este mes
+        <i class="fa-solid fa-calendar" aria-hidden="true"></i>No vencen {{ isCurrentMonth() ? 'este mes' : 'en ' + monthName() }}
       </h2>
       <ul class="list-unstyled mb-0">
         @for (bill of notThisMonth(); track bill.id) {
@@ -229,6 +245,9 @@
                 <span class="min-w-0 flex-grow-1">
                   <span class="fw-semibold d-block">{{ bill.name }}</span>
                   <span class="d-block small text-truncate">{{ frequencyLabel(bill) }} · {{ nextDueLabel(bill) }}</span>
+                  @if (startsLater(bill); as starts) {
+                    <span class="d-block small">{{ starts }}</span>
+                  }
                 </span>
               </button>
               <span class="fw-semibold text-nowrap flex-none ms-auto">≈ {{ bill.estimate | money: bill.currency }}</span>
@@ -301,7 +320,11 @@
     </ul>
   }
   <div class="d-flex flex-wrap align-items-center gap-2">
-    @if (confirmDelete() === bill.id) {
+    @if (confirmUnpay() === bill.id) {
+      <span class="small">¿Quitar el pago anotado de {{ monthName() }}?</span>
+      <button type="button" class="btn btn-sm btn-danger" (click)="unpay(bill)" [disabled]="busy()">Sí, quitar</button>
+      <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmUnpay.set(null)">No</button>
+    } @else if (confirmDelete() === bill.id) {
       <span class="small">¿Borrar esta cuenta y sus pagos anotados?</span>
       <button type="button" class="btn btn-sm btn-danger" (click)="remove(bill)" [disabled]="busy()">Sí, borrar</button>
       <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmDelete.set(null)">No</button>
@@ -310,12 +333,14 @@
         <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>Editar
       </button>
       @if (bill.payment) {
-        <button type="button" class="btn btn-sm btn-outline-primary" (click)="unpay(bill)" [disabled]="busy()">Quitar el pago de este mes</button>
+        <button type="button" class="btn btn-sm btn-outline-primary" (click)="confirmDelete.set(null); confirmUnpay.set(bill.id)" [disabled]="busy()">
+          Quitar el pago de {{ monthName() }}
+        </button>
       }
       <button type="button" class="btn btn-sm btn-outline-primary" (click)="toggleActive(bill)" [disabled]="busy()">
         {{ bill.active ? 'Pausar' : 'Reactivar' }}
       </button>
-      <button type="button" class="btn btn-sm btn-link text-danger p-0" (click)="confirmDelete.set(bill.id)">Borrar</button>
+      <button type="button" class="btn btn-sm btn-link text-danger p-0" (click)="confirmUnpay.set(null); confirmDelete.set(bill.id)">Borrar</button>
     }
   </div>
 </ng-template>

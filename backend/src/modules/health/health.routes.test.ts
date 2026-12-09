@@ -87,10 +87,10 @@ describe('consultas de salud', () => {
     await call(ALICE, 'PATCH', `/visits/${id}`, { nextDone: true });
 
     const moved = (await call(ALICE, 'PATCH', `/visits/${id}`, { visitDate: '2026-07-01' })).json();
-    expect(moved).toMatchObject({ visitDate: '2026-07-01', nextDate: '2027-01-01', nextDone: false });
+    expect(moved).toMatchObject({ visitDate: '2026-07-01', nextDate: '2027-01-01', nextDone: true });
 
     const yearly = (await call(ALICE, 'PATCH', `/visits/${id}`, { repeatMonths: 12 })).json();
-    expect(yearly.nextDate).toBe('2027-07-01');
+    expect(yearly).toMatchObject({ nextDate: '2027-07-01', nextDone: false });
 
     const manual = (await call(ALICE, 'PATCH', `/visits/${id}`, { nextDate: '2026-09-15' })).json();
     expect(manual.nextDate).toBe('2026-09-15');
@@ -101,6 +101,34 @@ describe('consultas de salud', () => {
     expect((await call(ALICE, 'PATCH', `/visits/${id}`, {})).statusCode).toBe(400);
     expect((await call(ALICE, 'DELETE', `/visits/${id}`)).statusCode).toBe(204);
     expect((await call(ALICE, 'GET', '/visits')).json()).toEqual([]);
+  });
+
+  it('cambiar solo la fecha de una consulta con el control cumplido no lo reabre', async () => {
+    const first = (await visit(ALICE)).json();
+    await visit(ALICE, { visitDate: '2026-12-12', completesVisitId: first.id });
+
+    const moved = await call(ALICE, 'PATCH', `/visits/${first.id}`, { visitDate: '2026-06-11', notes: 'Corregida' });
+    expect(moved.statusCode).toBe(200);
+    expect(moved.json()).toMatchObject({ visitDate: '2026-06-11', nextDone: true });
+
+    // Sin control cumplido, mover la fecha sí lo deja pendiente con la fecha nueva.
+    const open = (await visit(ALICE, { specialty: 'Dermatología' })).json();
+    const reopened = (await call(ALICE, 'PATCH', `/visits/${open.id}`, { visitDate: '2026-06-20' })).json();
+    expect(reopened).toMatchObject({ nextDate: '2026-12-20', nextDone: false });
+
+    // Si se elige otra fecha de control a mano, sí vuelve a quedar pendiente.
+    const rescheduled = (await call(ALICE, 'PATCH', `/visits/${first.id}`, { nextDate: '2027-01-15' })).json();
+    expect(rescheduled).toMatchObject({ nextDate: '2027-01-15', nextDone: false });
+  });
+
+  it('"Ya fui" es atómico: si falla, no queda la consulta nueva ni el control cerrado', async () => {
+    const first = (await visit(ALICE)).json();
+    fakes.health.failNextCompleting();
+    const failed = await visit(ALICE, { visitDate: '2026-12-12', completesVisitId: first.id });
+    expect(failed.statusCode).toBe(500);
+    const list = (await call(ALICE, 'GET', '/visits')).json();
+    expect(list).toHaveLength(1);
+    expect(list[0].nextDone).toBe(false);
   });
 
   it('el usuario B no ve, no edita, no borra ni cierra las consultas de A', async () => {

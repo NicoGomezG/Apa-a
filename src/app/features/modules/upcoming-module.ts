@@ -2,7 +2,7 @@ import { Component, computed, input } from '@angular/core';
 import { PageHeader } from '../../shared/ui/page-header';
 import { UPCOMING_MODULES } from '../../layout/navigation';
 
-/** Pantalla honesta para módulos que todavía no existen: dice qué viene y en qué fase. */
+/** Pantalla honesta para módulos que todavía no existen: dice qué viene. */
 @Component({
   selector: 'app-upcoming-module',
   imports: [PageHeader],
@@ -14,7 +14,7 @@ import { UPCOMING_MODULES } from '../../layout/navigation';
           <i class="fa-solid fa-person-digging" aria-hidden="true"></i>
           Estamos construyendo este módulo
         </h2>
-        <p class="text-secondary">Llega en la fase {{ module.phase }} del desarrollo. Incluirá:</p>
+        <p class="text-secondary">Todavía no está disponible. Cuando llegue, incluirá:</p>
         <ul class="mb-0">
           @for (feature of module.features; track feature) {
             <li>{{ feature }}</li>

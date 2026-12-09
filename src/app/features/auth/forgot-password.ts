@@ -14,10 +14,11 @@ import { AuthService } from '../../core/auth/auth.service';
             <h1 class="h4">Revisa tu correo</h1>
             <p class="mb-0">
               Si existe una cuenta con <strong>{{ email }}</strong>, te llegará un enlace para crear una nueva contraseña.
+              Abre el enlace en este mismo navegador.
             </p>
           } @else {
             <h1 class="h4">Recupera tu contraseña</h1>
-            <p class="text-secondary">Te enviaremos un enlace a tu correo.</p>
+            <p class="text-secondary">Te enviaremos un enlace a tu correo. Abre el enlace en este mismo navegador.</p>
             @if (error(); as message) {
               <div class="alert alert-danger" role="alert">{{ message }}</div>
             }

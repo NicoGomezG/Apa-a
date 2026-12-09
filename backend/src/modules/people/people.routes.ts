@@ -166,6 +166,21 @@ export const peopleRoutes: FastifyPluginAsyncZod<PeopleRoutesDeps> = async (app,
     if (taken.includes(friendId)) throw conflict('Ese amigo ya está en el grupo');
   };
 
+  /**
+   * Nombre con que un amigo queda en el grupo: el que él eligió en su perfil. Nunca el apodo que
+   * uno le puso (es privado y el amigo ve los nombres del grupo). Sin nombre en el perfil, el que vino.
+   */
+  const friendNames = async (userId: string, friendIds: (string | null | undefined)[]): Promise<Map<string, string>> => {
+    if (!friendIds.some(Boolean)) return new Map();
+    const friends = await deps.friends.listFriends(userId);
+    return new Map(
+      friends.flatMap((friend) => {
+        const name = friend.displayName?.trim().slice(0, 80);
+        return name ? [[friend.userId, name] as const] : [];
+      }),
+    );
+  };
+
   // --- Contactos ---------------------------------------------------------------
   app.get('/contacts', async (request) => {
     const user = currentUser(request);
@@ -243,13 +258,14 @@ export const peopleRoutes: FastifyPluginAsyncZod<PeopleRoutesDeps> = async (app,
       if (participant.friendId) friendIds.push(participant.friendId);
     }
     const profile = await ensureProfile(deps, user);
+    const names = await friendNames(user.id, friendIds);
     const detail = await deps.people.createGroup(
       user.id,
       { name: body.name, date: body.date ?? null, currency: body.currency },
       [
         { name: profile.displayName?.trim() || 'Yo', contactId: null, isMe: true, linkedUserId: null },
         ...body.participants.map((participant) => ({
-          name: participant.name,
+          name: (participant.friendId && names.get(participant.friendId)) || participant.name,
           contactId: participant.contactId ?? null,
           isMe: false,
           linkedUserId: participant.friendId ?? null,
@@ -306,8 +322,9 @@ export const peopleRoutes: FastifyPluginAsyncZod<PeopleRoutesDeps> = async (app,
     if (detail.participants.length >= LIMITS.participants) throw badRequest(`Máximo ${LIMITS.participants} personas por grupo`);
     await requireContact(user.id, request.body.contactId);
     await requireFriend(user.id, request.body.friendId, detail.participants.map((item) => item.linkedUserId));
+    const friendName = request.body.friendId ? (await friendNames(user.id, [request.body.friendId])).get(request.body.friendId) : undefined;
     const participant = await deps.people.addParticipant(user.id, detail.group.id, {
-      name: request.body.name,
+      name: friendName || request.body.name,
       contactId: request.body.contactId ?? null,
       isMe: false,
       linkedUserId: request.body.friendId ?? null,
@@ -334,9 +351,13 @@ export const peopleRoutes: FastifyPluginAsyncZod<PeopleRoutesDeps> = async (app,
           detail.participants.filter((item) => item.id !== current.id).map((item) => item.linkedUserId),
         );
       }
+      const linking = friendId !== undefined && friendId !== current.linkedUserId;
+      // Al enlazar a un amigo, queda con su propio nombre (el amigo verá el grupo, no tu apodo).
+      const friendName = linking && friendId ? (await friendNames(user.id, [friendId])).get(friendId) : undefined;
       const changes = {
         ...rest,
-        ...(friendId !== undefined && friendId !== current.linkedUserId ? { linkedUserId: friendId, remindedAt: null } : {}),
+        ...(linking ? { linkedUserId: friendId, remindedAt: null } : {}),
+        ...(friendName ? { name: friendName } : {}),
       };
       const participant = await deps.people.updateParticipant(user.id, detail.group.id, current.id, changes);
       if (!participant) throw notFound('No encontramos a esa persona en el grupo');
