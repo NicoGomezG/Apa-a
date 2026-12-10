@@ -35,11 +35,20 @@
       <h2 id="por-persona" class="apana-section-title mb-0">
         <i class="fa-solid fa-user-group" aria-hidden="true"></i>Por persona
       </h2>
-      <button type="button" class="btn btn-sm btn-outline-primary" (click)="showPeople.set(!showPeople())" [attr.aria-expanded]="showPeople()"
-              aria-controls="lista-personas">
-        {{ showPeople() ? 'Ocultar' : 'Ver ' + (people().length === 1 ? '1 persona' : people().length + ' personas') }}
-      </button>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-outline-primary" (click)="exportExcel(null)" [disabled]="exporting() !== null"
+                title="Una planilla con todas las personas, sus deudas, abonos y cuotas (también lo pagado)">
+          <i class="fa-solid fa-file-excel me-1" aria-hidden="true"></i>{{ exporting() === 'all' ? 'Armando…' : 'Excel de todos' }}
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-primary" (click)="showPeople.set(!showPeople())" [attr.aria-expanded]="showPeople()"
+                aria-controls="lista-personas">
+          {{ showPeople() ? 'Ocultar' : 'Ver ' + (people().length === 1 ? '1 persona' : people().length + ' personas') }}
+        </button>
+      </div>
     </div>
+    @if (showPeople()) {
+      <p class="small mt-2 mb-0">Con <i class="fa-solid fa-file-excel" aria-hidden="true"></i> descargas el detalle de esa persona: deudas, abonos, cuotas y gastos compartidos, también lo ya pagado.</p>
+    }
     @if (showPeople()) {
       <ul id="lista-personas" class="list-unstyled mb-0 mt-2">
         @for (person of people(); track person.key) {
@@ -58,6 +67,11 @@
                   @default { <span class="small">quedan a mano</span> }
                 }
               </div>
+              <button type="button" class="btn btn-sm btn-outline-primary" (click)="exportExcel(person.key, person.name)" [disabled]="exporting() !== null"
+                      [attr.aria-label]="'Descargar Excel con el detalle de ' + person.name" title="Descargar Excel con el detalle">
+                <i class="fa-solid" [class.fa-file-excel]="exporting() !== person.key" [class.fa-spinner]="exporting() === person.key"
+                   [class.fa-spin]="exporting() === person.key" aria-hidden="true"></i>
+              </button>
               <button type="button" class="btn btn-sm btn-outline-primary" (click)="openNewFor(person.key)"
                       [attr.aria-label]="'Anotar otra deuda con ' + person.name" title="Anotar otra deuda">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i>

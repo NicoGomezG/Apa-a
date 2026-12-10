@@ -1,7 +1,8 @@
 // Exportar un grupo de gastos a Excel (.xlsx) o a Google Sheets (copiar y pegar).
 // Todo se arma en el navegador: el grupo nunca se envía a un servicio externo.
 
-import { currencyExponent, formatDay } from '../../core/format/format';
+import { formatDay } from '../../core/format/format';
+import { downloadXlsx, fileSlug, isMoney, money, moneyDecimal, type Cell, type Sheet } from '../../shared/export/spreadsheet';
 import { SPLIT_MODE_LABELS, type Balance, type Expense, type Transfer } from './people.models';
 
 /** Lo mínimo de un grupo (propio o compartido contigo) para exportarlo. */
@@ -15,40 +16,7 @@ export interface ExportableGroup {
   transfers: Transfer[];
 }
 
-/** Monto en unidad mínima: se escribe como número para que la planilla pueda sumarlo. */
-export interface MoneyCell {
-  money: string;
-}
-export type Cell = string | MoneyCell | null;
-export interface Sheet {
-  name: string;
-  rows: Cell[][];
-}
-
-const money = (value: string | bigint): MoneyCell => ({ money: String(value) });
-export const isMoney = (cell: Cell): cell is MoneyCell => typeof cell === 'object' && cell !== null;
-
-/** Unidad mínima → texto decimal sin separador de miles ("1299" USD → "12.99"). */
-export function moneyDecimal(minor: string, currency: string): string {
-  const exponent = currencyExponent(currency);
-  const value = BigInt(minor);
-  const abs = value < 0n ? -value : value;
-  const divisor = 10n ** BigInt(exponent);
-  const fraction = exponent > 0 ? `.${(abs % divisor).toString().padStart(exponent, '0')}` : '';
-  return `${value < 0n ? '-' : ''}${abs / divisor}${fraction}`;
-}
-
-/** Nombre de archivo seguro: "Viaje a Pucón 2026" → "viaje-a-pucon-2026". */
-export function fileSlug(name: string): string {
-  const slug = name
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60);
-  return slug || 'grupo';
-}
+export { fileSlug, isMoney, moneyDecimal, type Cell, type MoneyCell, type Sheet } from '../../shared/export/spreadsheet';
 
 /** Hojas del grupo: Resumen (saldos y quién paga a quién), Gastos (con lo de cada persona), Ítems y Pagos. */
 export function groupSheets(data: ExportableGroup): Sheet[] {
@@ -158,27 +126,7 @@ export function browserDecimalSeparator(): string {
   return part?.value ?? ',';
 }
 
-/** Arma el .xlsx (SheetJS, carga diferida) y lo descarga. */
+/** Arma el .xlsx del grupo y lo descarga. */
 export async function downloadGroupXlsx(data: ExportableGroup): Promise<void> {
-  const XLSX = await import('xlsx');
-  const currency = data.group.currency;
-  const exponent = currencyExponent(currency);
-  const format = exponent > 0 ? `#,##0.${'0'.repeat(exponent)}` : '#,##0';
-  const workbook = XLSX.utils.book_new();
-  for (const sheet of groupSheets(data)) {
-    const rows = sheet.rows.map((row) => row.map((cell) => (isMoney(cell) ? Number(moneyDecimal(cell.money, currency)) : cell)));
-    const worksheet = XLSX.utils.aoa_to_sheet(rows);
-    sheet.rows.forEach((row, r) =>
-      row.forEach((cell, c) => {
-        const target = worksheet[XLSX.utils.encode_cell({ r, c })];
-        if (isMoney(cell) && target) target.z = format;
-      }),
-    );
-    const widest = Math.max(...sheet.rows.map((row) => row.length));
-    worksheet['!cols'] = Array.from({ length: widest }, (_, c) => ({
-      wch: Math.min(40, Math.max(10, ...sheet.rows.map((row) => (typeof row[c] === 'string' ? (row[c] as string).length + 2 : 12)))),
-    }));
-    XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name);
-  }
-  XLSX.writeFile(workbook, `gastos-${fileSlug(data.group.name)}.xlsx`);
+  await downloadXlsx(`gastos-${fileSlug(data.group.name, 'grupo')}.xlsx`, groupSheets(data), data.group.currency);
 }

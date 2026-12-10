@@ -244,6 +244,8 @@ export class FinanzasDeudas {
   /** Saldo neto con cada persona (en pesos). */
   protected readonly people = computed(() => personBalances({ debts: this.debts(), groups: this.groupDebts() }));
   protected readonly showPeople = signal(false);
+  /** Excel en preparación: clave de la persona, 'all' o null. */
+  protected readonly exporting = signal<string | null>(null);
   /** Selector de persona del formulario, según el sentido: quienes ya están en tus deudas, luego tus contactos. */
   protected readonly choices = computed(() => {
     const overview = { debts: this.debts(), groups: this.groupDebts() };
@@ -410,6 +412,19 @@ export class FinanzasDeudas {
   /** En celular el formulario queda arriba, fuera de la vista: lo trae. */
   private scrollToForm(): void {
     setTimeout(() => document.getElementById('form-deuda-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+
+  /** Excel con el detalle de una persona (o de todas con null). Incluye lo pagado. */
+  protected async exportExcel(key: string | null, name?: string): Promise<void> {
+    this.exporting.set(key ?? 'all');
+    try {
+      const { downloadDebtsXlsx } = await import('./debts-export');
+      await downloadDebtsXlsx({ debts: this.debts(), groups: this.groupDebts() }, { key, today: this.today(), name });
+    } catch {
+      this.status.set({ kind: 'error', message: 'No pudimos armar el Excel. Inténtalo de nuevo.' });
+    } finally {
+      this.exporting.set(null);
+    }
   }
 
   /** "Anotar" desde la lista por persona: el formulario parte con esa persona elegida. */

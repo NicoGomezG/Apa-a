@@ -43,7 +43,8 @@ describe('exportar grupo', () => {
 
   it('nombre de archivo sin tildes ni símbolos', () => {
     expect(fileSlug('Asado en Pucón / 2026')).toBe('asado-en-pucon-2026');
-    expect(fileSlug('¡¡!!')).toBe('grupo');
+    expect(fileSlug('¡¡!!', 'grupo')).toBe('grupo');
+    expect(fileSlug('¡¡!!')).toBe('archivo');
   });
 
   it('arma Resumen, Gastos (con lo de cada uno), Ítems y Pagos', () => {

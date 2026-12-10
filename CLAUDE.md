@@ -107,6 +107,9 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 - Reparto de gastos: `backend/src/modules/people/split.math.ts` es la fuente de verdad. Hay una
   **copia** en `src/app/features/personas/split.math.ts` para la vista previa: si cambias uno,
   cambia el otro (las pruebas de ambos usan los mismos casos).
+- Planillas: `shared/export/spreadsheet.ts` (`downloadXlsx`, montos como `money(valor, moneda)` → número con formato por moneda).
+  Deudas → Excel por persona o de todos: `features/finanzas/debts-export.ts` (Resumen en CLP, Deudas, Abonos, Cuotas, Gastos compartidos;
+  incluye lo pagado). Sus pruebas importan `deudas.ts`: correr con `npm test` (ng test), no con `npx vitest` directo.
 - Exportar grupo: `features/personas/group-export.ts` (hojas Resumen/Gastos/Ítems/Pagos; .xlsx con SheetJS en carga diferida).
   "Abrir en Google Sheets" **no** usa la API de Google: copia el grupo como tabla (TSV) al portapapeles y abre `sheets.new`
   para pegarlo. Los montos van como número solo en la planilla (ahí se pierde la regla BigInt, a propósito).
@@ -232,6 +235,7 @@ salud). Ver `README.md` para stack, puesta en marcha y despliegue.
 
 ## Historial (más reciente arriba, una línea por cambio)
 
+- 2026-12-10 · Deudas: Excel con el detalle por persona (o de todos): deudas, abonos, cuotas y gastos compartidos, también lo pagado.
 - 2026-12-09 · Apaña instalable en la pantalla de inicio (iPhone y Android), con instrucciones en Ajustes.
 - 2026-12-09 · Revisión completa de módulos (~90 arreglos): apodo ya no se filtra a amigos, editar deuda con contacto, borrar cuenta sin clave no borra datos, 503 en vez de cerrar sesión si falla Supabase, pagos dobles en grupos, signos/monedas en Movimientos, cuentas del hogar en USD, tomas de remedios, confirmaciones y textos más claros.
 - 2026-12-09 · Gastos compartidos: descargar Excel y abrir en Google Sheets (copiar y pegar). Deudas: selector con quienes ya te deben / les debes y "+" por persona.
